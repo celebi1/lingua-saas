@@ -3,6 +3,7 @@ import { api, getErrorMessage } from '../api/client';
 import type { UserDto } from '../api/types';
 import { useAuthStore } from '../store/authStore';
 import { Alert, Button, Modal, formatDateTime, inputClass, labelClass } from './Ui';
+import { formatTrPhone, normalizeTrPhoneOrEmpty } from './phoneMask';
 
 export function PreferencesModal({
   open,
@@ -22,7 +23,7 @@ export function PreferencesModal({
 
   useEffect(() => {
     if (open && user) {
-      setPhoneNumber(user.phoneNumber ?? user.phone ?? '');
+      setPhoneNumber(formatTrPhone(user.phoneNumber ?? user.phone ?? ''));
       setSmsOptIn(Boolean(user.smsOptIn));
       setEmailOptIn(user.emailOptIn ?? true);
       setPushOptIn(user.pushOptIn ?? true);
@@ -38,7 +39,7 @@ export function PreferencesModal({
     setSuccess(false);
     try {
       const res = await api.put<UserDto>('/auth/me/preferences', {
-        phoneNumber: phoneNumber.trim() || null,
+        phoneNumber: normalizeTrPhoneOrEmpty(phoneNumber),
         smsOptIn,
         emailOptIn,
         pushOptIn,
@@ -65,10 +66,11 @@ export function PreferencesModal({
           <input
             id="pref-phone"
             type="tel"
+            inputMode="tel"
             className={inputClass}
-            placeholder="05XX XXX XX XX"
+            placeholder="0 (5XX) XXX XX XX"
             value={phoneNumber}
-            onChange={(e) => setPhoneNumber(e.target.value)}
+            onChange={(e) => setPhoneNumber(formatTrPhone(e.target.value))}
           />
           <p className="mt-1 text-[11px] text-slate-500">
             SMS bildirimlerinin iletileceği cep telefonu numaranız.

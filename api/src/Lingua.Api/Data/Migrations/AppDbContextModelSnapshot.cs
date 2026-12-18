@@ -35,10 +35,30 @@ namespace Lingua.Api.Data.Migrations
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime>("EnrolledAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LeftAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
                     b.Property<Guid>("StudentId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TransferReason")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("TransferredToClassId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
@@ -48,7 +68,8 @@ namespace Lingua.Api.Data.Migrations
                     b.HasIndex("TenantId");
 
                     b.HasIndex("ClassId", "StudentId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"IsActive\" = true");
 
                     b.ToTable("ClassStudents");
                 });
@@ -590,6 +611,9 @@ namespace Lingua.Api.Data.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<bool>("IsAnonymized")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("MustChangePassword")
                         .HasColumnType("boolean");
 
                     b.Property<string>("PasswordHash")
@@ -1995,6 +2019,52 @@ namespace Lingua.Api.Data.Migrations
                     b.ToTable("SrsStates");
                 });
 
+            modelBuilder.Entity("Lingua.Api.Modules.Games.StudentLanguageProfile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CurrentLevel")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("LanguageCode")
+                        .IsRequired()
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
+                    b.Property<DateTime?>("PlacementCompletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PreferredDifficulty")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid>("StudentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("StudentId", "LanguageCode")
+                        .IsUnique();
+
+                    b.ToTable("StudentLanguageProfiles");
+                });
+
             modelBuilder.Entity("Lingua.Api.Modules.Games.StudentStreak", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2395,6 +2465,17 @@ namespace Lingua.Api.Data.Migrations
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("PaymentReminderDaysBefore")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("QuietHoursEnd")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("QuietHoursStart")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<bool>("SmsEnabled")
                         .HasColumnType("boolean");
 
@@ -2411,6 +2492,9 @@ namespace Lingua.Api.Data.Migrations
 
                     b.Property<string>("SmsUsername")
                         .HasColumnType("text");
+
+                    b.Property<bool>("StripTurkishChars")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("TemplateAbsence")
                         .IsRequired()
@@ -3003,6 +3087,15 @@ namespace Lingua.Api.Data.Migrations
                     b.HasOne("Lingua.Api.Modules.Games.VocabularyItem", null)
                         .WithMany()
                         .HasForeignKey("VocabularyItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Lingua.Api.Modules.Games.StudentLanguageProfile", b =>
+                {
+                    b.HasOne("Lingua.Api.Modules.Auth.User", null)
+                        .WithMany()
+                        .HasForeignKey("StudentId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

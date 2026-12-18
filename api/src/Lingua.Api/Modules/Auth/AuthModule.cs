@@ -18,11 +18,11 @@ namespace Lingua.Api.Modules.Auth;
 public record LoginDto([Required, EmailAddress] string Email, [Required] string Password);
 public record RefreshRequestDto([Required] string RefreshToken);
 public record UserDto(Guid Id, Guid? TenantId, string? TenantName, string Email, string FullName, string? Phone, string Role, string PreferredLang, bool IsActive,
-    bool SmsOptIn = true, bool EmailOptIn = true, bool PushOptIn = true, DateTime? SmsConsentUpdatedAtUtc = null)
+    bool SmsOptIn = true, bool EmailOptIn = true, bool PushOptIn = true, DateTime? SmsConsentUpdatedAtUtc = null, bool MustChangePassword = false)
 {
     public string? PhoneNumber => Phone;
 }
-public record AuthResponseDto(string AccessToken, string RefreshToken, DateTime ExpiresAtUtc, UserDto User);
+public record AuthResponseDto(string AccessToken, string RefreshToken, DateTime ExpiresAtUtc, UserDto User, bool MustChangePassword = false);
 
 public record CreateUserDto(
     [Required, EmailAddress, MaxLength(200)] string Email,
@@ -42,8 +42,9 @@ public record ChangePasswordDto([Required] string CurrentPassword, [Required, Mi
 public record ForgotPasswordDto([Required, EmailAddress] string Email);
 public record ForgotPasswordResponseDto(string Message, bool SentViaEmail);
 public record ResetPasswordDto([Required, EmailAddress] string Email, [Required, StringLength(6, MinimumLength = 6)] string Code, [Required, MinLength(6), MaxLength(100)] string NewPassword);
-public record AdminResetPasswordDto([MaxLength(100)] string? NewPassword);
-public record AdminResetPasswordResponseDto(string TemporaryPassword);
+public enum ResetPasswordMode { TemporaryPassword, ResetToUsername, GenerateResetCode }
+public record AdminResetPasswordDto([MaxLength(100)] string? NewPassword, ResetPasswordMode Mode = ResetPasswordMode.TemporaryPassword, bool MustChangePassword = true);
+public record AdminResetPasswordResponseDto(ResetPasswordMode Mode, string? TemporaryPassword, string? ResetCode, DateTime? ExpiresAtUtc, bool MustChangePassword, string Message);
 public record PendingResetCodeDto(Guid UserId, string FullName, string Email, string Code, DateTime ExpiresAtUtc);
 public record UpdateUserDto(
     [Required, MaxLength(150)] string FullName,
@@ -126,7 +127,7 @@ public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration 
         var tIds = users.Where(u => u.TenantId != null).Select(u => u.TenantId!.Value).Distinct().ToList();
         var tNames = await db.Tenants.Where(t => tIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => t.Name);
         return users.Select(u => new UserDto(u.Id, u.TenantId, u.TenantId is { } id && tNames.TryGetValue(id, out var n) ? n : null,
-            u.Email, u.FullName, u.Phone, u.Role, u.PreferredLang, u.IsActive, u.SmsOptIn, u.EmailOptIn, u.PushOptIn, u.SmsConsentUpdatedAtUtc)).ToList();
+            u.Email, u.FullName, u.Phone, u.Role, u.PreferredLang, u.IsActive, u.SmsOptIn, u.EmailOptIn, u.PushOptIn, u.SmsConsentUpdatedAtUtc, u.MustChangePassword)).ToList();
     }
 
     public async Task<UserDto> CreateUserAsync(CreateUserDto dto)
@@ -165,7 +166,7 @@ public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration 
         if (await db.Users.IgnoreQueryFilters().AnyAsync(u => u.Email.ToLower() == email))
             throw AppException.Conflict("Bu e-posta adresi zaten kayıtlı.");
 
-        var resolvedPhone = string.IsNullOrWhiteSpace(dto.Phone) ? dto.PhoneNumber?.Trim() : dto.Phone.Trim();
+        var resolvedPhone = PhoneHelper.NormalizeTr(string.IsNullOrWhiteSpace(dto.Phone) ? dto.PhoneNumber : dto.Phone);
         var user = new User
         {
             TenantId = targetTenant, Email = email, FullName = dto.FullName.Trim(),
@@ -248,10 +249,10 @@ public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration 
             }
         }
 
-        var resolvedPhone = dto.PhoneNumber is not null ? dto.PhoneNumber.Trim() : dto.Phone?.Trim();
+        var resolvedPhone = PhoneHelper.NormalizeTr(dto.PhoneNumber is not null ? dto.PhoneNumber : dto.Phone);
         user.FullName = dto.FullName.Trim();
         user.Email = email;
-        user.Phone = string.IsNullOrWhiteSpace(resolvedPhone) ? null : resolvedPhone;
+        user.Phone = resolvedPhone;
         user.Role = dto.Role;
         user.IsActive = dto.IsActive;
         if (dto.SmsOptIn is { } so && so != user.SmsOptIn) { user.SmsOptIn = so; user.SmsConsentUpdatedAtUtc = Utc.Now; }
@@ -266,7 +267,7 @@ public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration 
     {
         var me = tenant.RequireUserId();
         var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Id == me) ?? throw AppException.NotFound("Kullanıcı");
-        if (dto.PhoneNumber is not null) user.Phone = string.IsNullOrWhiteSpace(dto.PhoneNumber) ? null : dto.PhoneNumber.Trim();
+        if (dto.PhoneNumber is not null) user.Phone = PhoneHelper.NormalizeTr(dto.PhoneNumber);
         if (dto.SmsOptIn != user.SmsOptIn) { user.SmsOptIn = dto.SmsOptIn; user.SmsConsentUpdatedAtUtc = Utc.Now; }
         user.EmailOptIn = dto.EmailOptIn;
         user.PushOptIn = dto.PushOptIn;
@@ -281,6 +282,7 @@ public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration 
         if (Hasher.VerifyHashedPassword(user, user.PasswordHash, dto.CurrentPassword) == PasswordVerificationResult.Failed)
             throw AppException.BadRequest("Mevcut şifreniz hatalı.");
         user.PasswordHash = Hasher.HashPassword(user, dto.NewPassword);
+        user.MustChangePassword = false;
         await RevokeAllTokensAsync(user.Id);
         await db.SaveChangesAsync();
     }
@@ -331,6 +333,7 @@ public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration 
         entry.UsedAtUtc = now;
         entry.PlainCodeForDirector = null;
         user.PasswordHash = Hasher.HashPassword(user, dto.NewPassword);
+        user.MustChangePassword = false;
         await RevokeAllTokensAsync(user.Id);
         await db.SaveChangesAsync();
     }
@@ -343,14 +346,37 @@ public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration 
             throw AppException.Forbidden("Bu kullanıcının şifresini sıfırlayamazsınız.");
         if (user.IsAnonymized) throw AppException.Conflict("Anonimleştirilmiş kullanıcının şifresi sıfırlanamaz.");
 
+        if (dto.Mode == ResetPasswordMode.GenerateResetCode)
+        {
+            var code = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+            var expires = Utc.Now.AddMinutes(30);
+            db.PasswordResetCodes.Add(new PasswordResetCode
+            {
+                UserId = user.Id, TenantId = user.TenantId, CodeHash = Sha256(code),
+                PlainCodeForDirector = code, EmailSent = false, ExpiresAtUtc = expires
+            });
+            await db.SaveChangesAsync();
+            return new(dto.Mode, null, code, expires, false, "30 dakika geçerli 6 haneli tek kullanımlık sıfırlama kodu oluşturuldu.");
+        }
+
+        if (dto.Mode == ResetPasswordMode.ResetToUsername)
+        {
+            user.PasswordHash = Hasher.HashPassword(user, user.Email.ToLowerInvariant());
+            user.MustChangePassword = true;
+            await RevokeAllTokensAsync(user.Id);
+            await db.SaveChangesAsync();
+            return new(dto.Mode, user.Email.ToLowerInvariant(), null, null, true, "Şifre kullanıcının kendi e-posta adresi olarak sıfırlandı. İlk girişte yeni şifre belirlemesi istenecek.");
+        }
+
         var trimmed = dto.NewPassword?.Trim();
         if (!string.IsNullOrEmpty(trimmed) && trimmed.Length < 6)
             throw AppException.BadRequest("Yeni şifre en az 6 karakter olmalıdır.");
         var pwd = string.IsNullOrEmpty(trimmed) ? GenerateTempPassword() : trimmed;
         user.PasswordHash = Hasher.HashPassword(user, pwd);
+        user.MustChangePassword = dto.MustChangePassword;
         await RevokeAllTokensAsync(user.Id);
         await db.SaveChangesAsync();
-        return new(pwd);
+        return new(dto.Mode, pwd, null, null, dto.MustChangePassword, "Geçici şifre atandı.");
     }
 
     public async Task<List<PendingResetCodeDto>> ListPendingResetCodesAsync()
@@ -428,14 +454,14 @@ public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration 
         var entity = new RefreshToken { UserId = user.Id, TokenHash = Sha256(rawRefresh), ExpiresAtUtc = now.AddDays(RefreshDays) };
         db.RefreshTokens.Add(entity);
 
-        return (new AuthResponseDto(access, rawRefresh, expires, await ToDtoAsync(user)), entity);
+        return (new AuthResponseDto(access, rawRefresh, expires, await ToDtoAsync(user), user.MustChangePassword), entity);
     }
 
     private async Task<UserDto> ToDtoAsync(User u)
     {
         var tName = u.TenantId is { } tid ? await db.Tenants.Where(t => t.Id == tid).Select(t => t.Name).FirstOrDefaultAsync() : null;
         return new(u.Id, u.TenantId, tName, u.Email, u.FullName, u.Phone, u.Role, u.PreferredLang, u.IsActive,
-            u.SmsOptIn, u.EmailOptIn, u.PushOptIn, u.SmsConsentUpdatedAtUtc);
+            u.SmsOptIn, u.EmailOptIn, u.PushOptIn, u.SmsConsentUpdatedAtUtc, u.MustChangePassword);
     }
 
     private static string Sha256(string input) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));

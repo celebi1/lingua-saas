@@ -64,6 +64,21 @@ public record ArcadeCompleteResultDto(
 
 public record ArcadeBestDto(GameMode GameType, int BestScore, int BestStars, int PlayCount);
 
+// ---------- Catalog Filters, Profile & Mini-Placement ----------
+public record CatalogUnitDto(int UnitNo, int WordCount);
+public record CatalogLevelDto(string Level, int WordCount, List<CatalogUnitDto> Units);
+public record CatalogFiltersDto(TargetLang LanguageCode, TargetLang? DefaultLanguage, string? DefaultLevel, List<CatalogLevelDto> Levels);
+
+public record StudentLanguageProfileDto(TargetLang LanguageCode, string CurrentLevel, GameDifficulty PreferredDifficulty, DateTime? PlacementCompletedAtUtc);
+public record UpdateStudentProfileDto(TargetLang LanguageCode, [Required, MaxLength(10)] string CurrentLevel, GameDifficulty PreferredDifficulty);
+
+public record StartPlacementMiniDto(TargetLang LanguageCode);
+public record PlacementMiniQuestionDto(int OrderNo, Guid ItemId, string Level, string Word, bool IsRtl, string? GrammarTag, List<string> Options);
+public record PlacementMiniStartResponse(TargetLang LanguageCode, List<PlacementMiniQuestionDto> Questions);
+public record PlacementMiniAnswerDto(Guid ItemId, string SelectedMeaning);
+public record SubmitPlacementMiniDto(TargetLang LanguageCode, [Required] List<PlacementMiniAnswerDto> Answers);
+public record PlacementMiniResultDto(TargetLang LanguageCode, int CorrectCount, int TotalQuestions, decimal Percent, string AssignedLevel, StudentLanguageProfileDto Profile);
+
 // ---------- Assignments ----------
 public record CreateGameAssignmentDto(
     [Required, MaxLength(200)] string Title, TargetLang Language, [Required, MaxLength(10)] string Level, [Range(1, 1000)] int UnitNo,

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/api_client.dart';
 import 'core/auth_provider.dart';
+import 'core/lesson_countdown_service.dart';
 import 'core/models.dart';
 import 'core/push_service.dart';
 import 'core/router.dart';
@@ -13,6 +14,7 @@ final rootMessengerKey = GlobalKey<ScaffoldMessengerState>();
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await PushService.initFirebase();
+  await LessonCountdownService.init();
   runApp(const ProviderScope(child: LinguaApp()));
 }
 
@@ -52,8 +54,17 @@ class LinguaApp extends ConsumerWidget {
           role: next.user!.role,
         );
         _fetchBranding(ref, next.user!.id);
+        final user = next.user!;
+        if (user.isStudent || user.isTeacher) {
+          LessonCountdownService.isEnabled().then((enabled) {
+            if (enabled) {
+              LessonCountdownService.syncNextLesson(dio);
+            }
+          });
+        }
       } else if (!next.isAuthenticated && (prev?.isAuthenticated ?? false)) {
         ref.read(brandingProvider.notifier).state = null;
+        LessonCountdownService.cancelAll();
       }
     });
 

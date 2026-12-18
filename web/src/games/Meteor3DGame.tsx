@@ -7,6 +7,7 @@ import {
   computeStars,
   pickOptions,
   shuffle,
+  speedMultiplier,
   type ArcadeGameProps,
   type ArcadeWord,
 } from './types';
@@ -146,7 +147,7 @@ function disposeSceneResources(
 }
 
 export function Meteor3DGame(props: ArcadeGameProps) {
-  const { words, language, paused, onHudChange, onFinish } = props;
+  const { words, language, paused, difficulty, onHudChange, onFinish } = props;
   const [webglFailed, setWebglFailed] = useState<boolean>(() => !isWebGLAvailable());
   const [currentWord, setCurrentWord] = useState<ArcadeWord | null>(null);
   const [options, setOptions] = useState<ArcadeWord[]>([]);
@@ -162,6 +163,7 @@ export function Meteor3DGame(props: ArcadeGameProps) {
   const dangerBarRef = useRef<HTMLDivElement | null>(null);
 
   const pausedRef = useRef(paused);
+  const speedMultRef = useRef(speedMultiplier(difficulty));
   const wordsRef = useRef(words);
   const onHudChangeRef = useRef(onHudChange);
   const onFinishRef = useRef(onFinish);
@@ -174,6 +176,10 @@ export function Meteor3DGame(props: ArcadeGameProps) {
   useEffect(() => {
     pausedRef.current = paused;
   }, [paused]);
+
+  useEffect(() => {
+    speedMultRef.current = speedMultiplier(difficulty);
+  }, [difficulty]);
 
   useEffect(() => {
     onHudChangeRef.current = onHudChange;
@@ -633,7 +639,7 @@ export function Meteor3DGame(props: ArcadeGameProps) {
 
           if (state.asteroidActive) {
             const waveRatio = state.queue.length > 1 ? state.waveIdx / (state.queue.length - 1) : 0;
-            const speed = BASE_SPEED + waveRatio * (MAX_SPEED - BASE_SPEED);
+            const speed = (BASE_SPEED + waveRatio * (MAX_SPEED - BASE_SPEED)) * speedMultRef.current;
             asteroidGroup.position.z += speed * dt;
             asteroidMesh.rotation.x += state.spinX * dt;
             asteroidMesh.rotation.y += state.spinY * dt;

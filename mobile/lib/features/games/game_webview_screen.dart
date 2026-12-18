@@ -12,10 +12,12 @@ class GameWebViewScreen extends ConsumerStatefulWidget {
   final String title;
   final String lang;
   final String level;
-  final int unit;
+  final int? unit;
   final String? classId;
   final String? wordSetId;
   final String? assignmentId;
+  final String difficulty;
+  final bool personalized;
 
   const GameWebViewScreen({
     super.key,
@@ -23,10 +25,12 @@ class GameWebViewScreen extends ConsumerStatefulWidget {
     required this.title,
     this.lang = 'EN',
     this.level = 'A1',
-    this.unit = 1,
+    this.unit,
     this.classId,
     this.wordSetId,
     this.assignmentId,
+    this.difficulty = 'Normal',
+    this.personalized = false,
   });
 
   @override
@@ -73,7 +77,9 @@ class _GameWebViewScreenState extends ConsumerState<GameWebViewScreen> {
       queryParameters: {
         'lang': widget.lang,
         'level': widget.level,
-        'unit': '${widget.unit}',
+        if (widget.unit != null) 'unit': '${widget.unit}',
+        'difficulty': widget.difficulty,
+        if (widget.personalized) 'personalized': 'true',
         'token': token,
         if (widget.classId != null) 'classId': widget.classId!,
         if (widget.wordSetId != null) 'wordSetId': widget.wordSetId!,

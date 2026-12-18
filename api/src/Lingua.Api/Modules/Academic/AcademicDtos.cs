@@ -31,6 +31,9 @@ public record ClassReadinessDto(Guid ClassId, Guid? UnitId, int RequiredPages, i
 public record CreateClassDto([Required, MaxLength(150)] string Name, Guid LanguageId, Guid? LevelId, Guid? TeacherId);
 public record ClassDto(Guid Id, string Name, Guid LanguageId, Guid? LevelId, Guid TeacherId);
 public record ClassStudentDto(Guid Id, string FullName, string Email);
+public record ClassStudentHistoryDto(Guid EnrollmentId, Guid StudentId, string FullName, string Email, EnrollmentStatus Status,
+    DateTime EnrolledAtUtc, DateTime? LeftAtUtc, Guid? TransferredToClassId, string? TransferredToClassName, string? TransferReason);
+public record TransferStudentDto([Required] Guid TargetClassId, [MaxLength(300)] string? Reason);
 public record AddStudentDto(Guid StudentId);
 
 public record CreateHomeworkDto(

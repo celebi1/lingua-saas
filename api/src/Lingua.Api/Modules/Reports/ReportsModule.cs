@@ -369,6 +369,124 @@ public class ReportService(AppDbContext db, ITenantContext tenant, IWebHostEnvir
         return new(true, cert.VerificationCode, tInfo.Name, tInfo.LogoUrl, SafeHex(tInfo.PrimaryColorHex),
             masked, student.FullName, cert.Language, cert.CompletedLevel, cert.CompletedAtUtc);
     }
+
+    // ---------------- Weekly Schedule PDF ----------------
+    public async Task<(byte[] Bytes, string FileName)> BuildSchedulePdfAsync(Guid? classId, Guid? teacherId, Guid? roomId, CancellationToken ct)
+    {
+        EnsurePdf();
+        var tid = tenant.RequireTenantId();
+        var me = tenant.RequireUserId();
+        var tInfo = await db.Tenants.FirstAsync(t => t.Id == tid, ct);
+        var accent = SafeHex(tInfo.PrimaryColorHex);
+        var logo = await LoadLogoAsync(tInfo.LogoUrl, ct);
+
+        var q = db.ScheduleSlots.AsQueryable();
+        switch (tenant.Role)
+        {
+            case Roles.Director: break;
+            case Roles.Teacher: q = q.Where(s => s.TeacherId == me); break;
+            case Roles.Student: q = q.Where(s => db.ClassStudents.Any(cs => cs.ClassId == s.ClassId && cs.StudentId == me)); break;
+            case Roles.Parent:
+                q = q.Where(s => db.ClassStudents.Any(cs => cs.ClassId == s.ClassId &&
+                    db.ParentStudents.Any(p => p.ParentUserId == me && p.StudentUserId == cs.StudentId)));
+                break;
+            default: throw AppException.Forbidden();
+        }
+        var filterParts = new List<string>();
+        if (classId is { } cid)
+        {
+            q = q.Where(s => s.ClassId == cid);
+            var n = await db.Classes.Where(c => c.Id == cid).Select(c => c.Name).FirstOrDefaultAsync(ct);
+            if (n is not null) filterParts.Add($"Sınıf: {n}");
+        }
+        if (teacherId is { } teacherGuid && tenant.IsInRole(Roles.Director))
+        {
+            q = q.Where(s => s.TeacherId == teacherGuid);
+            var n = await db.Users.Where(u => u.Id == teacherGuid).Select(u => u.FullName).FirstOrDefaultAsync(ct);
+            if (n is not null) filterParts.Add($"Öğretmen: {n}");
+        }
+        if (roomId is { } rid)
+        {
+            q = q.Where(s => s.RoomId == rid);
+            var n = await db.ClassroomRooms.Where(r => r.Id == rid).Select(r => r.Name).FirstOrDefaultAsync(ct);
+            if (n is not null) filterParts.Add($"Derslik: {n}");
+        }
+
+        var slots = await (from s in q
+                           join c in db.Classes on s.ClassId equals c.Id
+                           join u in db.Users on s.TeacherId equals u.Id
+                           join r in db.ClassroomRooms on s.RoomId equals r.Id
+                           orderby s.StartTime
+                           select new { s.DayOfWeek, s.StartTime, s.EndTime, ClassName = c.Name, TeacherName = u.FullName, RoomName = r.Name }).ToListAsync(ct);
+
+        DayOfWeek[] days = [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
+        string[] dayLabels = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
+        var minHour = slots.Count == 0 ? 8 : Math.Min(8, slots.Min(s => s.StartTime.Hour));
+        var maxHour = slots.Count == 0 ? 20 : Math.Max(20, slots.Max(s => s.EndTime.Hour));
+        var hours = Enumerable.Range(minHour, Math.Max(1, maxHour - minHour + 1)).ToList();
+        var filterText = filterParts.Count == 0 ? "Tüm Haftalık Program" : string.Join(" · ", filterParts);
+
+        var bytes = Document.Create(doc =>
+        {
+            doc.Page(page =>
+            {
+                page.Size(PageSizes.A4.Landscape());
+                page.Margin(22);
+                page.DefaultTextStyle(BaseText(8));
+
+                page.Header().BorderBottom(2).BorderColor(accent).PaddingBottom(8).Row(r =>
+                {
+                    if (logo is not null) r.ConstantItem(38).Height(38).PaddingRight(10).Image(logo).FitArea();
+                    r.RelativeItem().Column(c =>
+                    {
+                        c.Item().Text($"{tInfo.Name} — Haftalık Ders Programı").FontSize(14).Bold().FontColor(accent);
+                        c.Item().Text(filterText).FontSize(9).FontColor("#475569");
+                    });
+                    r.ConstantItem(110).AlignRight().AlignMiddle().Text(DateTime.UtcNow.ToString("dd.MM.yyyy")).FontSize(9).FontColor("#64748B");
+                });
+
+                page.Content().PaddingTop(10).Table(tbl =>
+                {
+                    tbl.ColumnsDefinition(c =>
+                    {
+                        c.ConstantColumn(44);
+                        for (var i = 0; i < 7; i++) c.RelativeColumn();
+                    });
+                    tbl.Header(h =>
+                    {
+                        h.Cell().Background("#F1F5F9").Border(0.5f).BorderColor("#CBD5E1").Padding(4).AlignCenter().Text("Saat").Bold();
+                        foreach (var lbl in dayLabels)
+                            h.Cell().Background("#F1F5F9").Border(0.5f).BorderColor("#CBD5E1").Padding(4).AlignCenter().Text(lbl).Bold();
+                    });
+
+                    foreach (var hr in hours)
+                    {
+                        tbl.Cell().Background("#F8FAFC").Border(0.5f).BorderColor("#E2E8F0").Padding(3).AlignCenter().Text($"{hr:00}:00").SemiBold().FontColor("#475569");
+                        foreach (var d in days)
+                        {
+                            var matches = slots.Where(s => s.DayOfWeek == d && s.StartTime.Hour == hr).ToList();
+                            tbl.Cell().Border(0.5f).BorderColor("#E2E8F0").Padding(2).Column(col =>
+                            {
+                                col.Spacing(2);
+                                foreach (var m in matches)
+                                {
+                                    col.Item().Background("#EEF2FF").BorderLeft(2).BorderColor(accent).Padding(2.5f).Column(card =>
+                                    {
+                                        card.Item().Text($"{m.StartTime:HH:mm}-{m.EndTime:HH:mm} {m.ClassName}").FontSize(7.5f).Bold().FontColor("#0F172A");
+                                        card.Item().Text($"{m.TeacherName} · {m.RoomName}").FontSize(6.5f).FontColor("#475569");
+                                    });
+                                }
+                            });
+                        }
+                    }
+                });
+
+                page.Footer().AlignCenter().Text($"{tInfo.Name} · Lingua").FontSize(7.5f).FontColor("#94A3B8");
+            });
+        }).GeneratePdf();
+
+        return (bytes, $"ders-programi-{SanitizeFileName(tInfo.Name)}.pdf");
+    }
 }
 
 // ---------- Controllers ----------
@@ -391,6 +509,13 @@ public class ReportsController(ReportService svc) : ControllerBase
     public async Task<IActionResult> DownloadCertificate(Guid id, CancellationToken ct)
     {
         var (bytes, name) = await svc.BuildCertificatePdfAsync(id, ct);
+        return File(bytes, "application/pdf", name);
+    }
+
+    [HttpGet("/api/v1/schedule/export.pdf")]
+    public async Task<IActionResult> ExportSchedule([FromQuery] Guid? classId, [FromQuery] Guid? teacherId, [FromQuery] Guid? roomId, CancellationToken ct)
+    {
+        var (bytes, name) = await svc.BuildSchedulePdfAsync(classId, teacherId, roomId, ct);
         return File(bytes, "application/pdf", name);
     }
 }

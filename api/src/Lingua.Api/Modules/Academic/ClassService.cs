@@ -66,6 +66,61 @@ public class ClassService(AppDbContext db, ITenantContext tenant)
                       select new ClassStudentDto(u.Id, u.FullName, u.Email)).ToListAsync();
     }
 
+    public async Task<List<ClassStudentHistoryDto>> ListStudentHistoryAsync(Guid classId)
+    {
+        var cls = await db.Classes.FirstOrDefaultAsync(c => c.Id == classId) ?? throw AppException.NotFound("Sınıf");
+        if (!tenant.IsInRole(Roles.Director) && cls.TeacherId != tenant.UserId) throw AppException.Forbidden();
+        var tid = tenant.RequireTenantId();
+
+        var rows = await (from cs in db.ClassStudents.IgnoreQueryFilters()
+                          where cs.TenantId == tid && cs.ClassId == classId && !cs.IsActive
+                          join u in db.Users.IgnoreQueryFilters() on cs.StudentId equals u.Id
+                          orderby cs.LeftAtUtc descending
+                          select new { cs, u.FullName, u.Email }).ToListAsync();
+        var targetIds = rows.Where(r => r.cs.TransferredToClassId != null).Select(r => r.cs.TransferredToClassId!.Value).Distinct().ToList();
+        var targetNames = targetIds.Count == 0 ? new() : await db.Classes.Where(c => targetIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Name);
+
+        return rows.Select(r => new ClassStudentHistoryDto(
+            r.cs.Id, r.cs.StudentId, r.FullName, r.Email, r.cs.Status, r.cs.EnrolledAtUtc, r.cs.LeftAtUtc,
+            r.cs.TransferredToClassId, r.cs.TransferredToClassId is { } id ? targetNames.GetValueOrDefault(id) : null, r.cs.TransferReason)).ToList();
+    }
+
+    /// <summary>Soft-removes a student from the class (never hard-deletes).</summary>
+    public async Task RemoveStudentAsync(Guid classId, Guid studentId)
+    {
+        var cls = await db.Classes.FirstOrDefaultAsync(c => c.Id == classId) ?? throw AppException.NotFound("Sınıf");
+        if (!tenant.IsInRole(Roles.Director) && cls.TeacherId != tenant.UserId) throw AppException.Forbidden();
+        var cs = await db.ClassStudents.FirstOrDefaultAsync(x => x.ClassId == classId && x.StudentId == studentId)
+            ?? throw AppException.NotFound("Sınıf kaydı");
+        cs.IsActive = false;
+        cs.Status = EnrollmentStatus.Removed;
+        cs.LeftAtUtc = Utc.Now;
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Transfers a student to another class (soft-closes old enrollment, opens new active enrollment; audited).</summary>
+    public async Task TransferStudentAsync(Guid classId, Guid studentId, TransferStudentDto dto)
+    {
+        if (classId == dto.TargetClassId) throw AppException.BadRequest("Hedef sınıf mevcut sınıfla aynı olamaz.");
+        var cls = await db.Classes.FirstOrDefaultAsync(c => c.Id == classId) ?? throw AppException.NotFound("Sınıf");
+        if (!tenant.IsInRole(Roles.Director) && cls.TeacherId != tenant.UserId) throw AppException.Forbidden();
+        var target = await db.Classes.FirstOrDefaultAsync(c => c.Id == dto.TargetClassId) ?? throw AppException.NotFound("Hedef sınıf");
+
+        var current = await db.ClassStudents.FirstOrDefaultAsync(x => x.ClassId == classId && x.StudentId == studentId)
+            ?? throw AppException.NotFound("Sınıf kaydı");
+        var now = Utc.Now;
+        current.IsActive = false;
+        current.Status = EnrollmentStatus.Transferred;
+        current.LeftAtUtc = now;
+        current.TransferredToClassId = target.Id;
+        current.TransferReason = string.IsNullOrWhiteSpace(dto.Reason) ? null : dto.Reason.Trim();
+
+        if (!await db.ClassStudents.AnyAsync(x => x.ClassId == target.Id && x.StudentId == studentId))
+            db.ClassStudents.Add(new ClassStudent { ClassId = target.Id, StudentId = studentId, EnrolledAtUtc = now, IsActive = true, Status = EnrollmentStatus.Active });
+
+        await db.SaveChangesAsync();
+    }
+
     /// <summary>Classes visible to the caller: director all, teacher own, student enrolled.</summary>
     public async Task<List<ClassDto>> ListMineAsync()
     {

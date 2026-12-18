@@ -3,7 +3,8 @@ using Lingua.Api.Modules.Academic;
 
 namespace Lingua.Api.Modules.Games;
 
-public enum GameMode { Flashcards, MatchBlitz, SentenceBuilder, Cloze, Listening, Runner3D, Meteor3D, BossBattle2D, BubbleRush2D }
+public enum GameMode { Flashcards, MatchBlitz, SentenceBuilder, Cloze, Listening, Runner3D, Meteor3D, BossBattle2D, BubbleRush2D, Tower3D, SentenceBridge2D, SpellingBlitz2D, MemoryFlip2D }
+public enum GameDifficulty { Easy, Normal, Hard }
 public enum GrammarKind { Cloze, SentenceBuilder }
 public enum GameItemKind { Vocabulary, Grammar }
 
@@ -136,4 +137,15 @@ public class SrsState : TenantEntity
     public int ReviewCount { get; set; }
     public DateTime DueAtUtc { get; set; } = DateTime.UtcNow;
     public DateTime? LastReviewedAtUtc { get; set; }
+}
+
+/// <summary>Per-student, per-language level & arcade difficulty preference.</summary>
+public class StudentLanguageProfile : TenantEntity
+{
+    public Guid StudentId { get; set; }
+    public TargetLang LanguageCode { get; set; }
+    public string CurrentLevel { get; set; } = "A1";
+    public GameDifficulty PreferredDifficulty { get; set; } = GameDifficulty.Normal;
+    public DateTime? PlacementCompletedAtUtc { get; set; }
+    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
 }

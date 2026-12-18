@@ -53,6 +53,7 @@ builder.Services.AddScoped<GameContentService>();
 builder.Services.AddScoped<GameSessionService>();
 builder.Services.AddScoped<GameAssignmentService>();
 builder.Services.AddScoped<GameReportService>();
+builder.Services.AddScoped<GameProfileAndCatalogService>();
 builder.Services.AddSingleton<LiveArenaStateStore>();
 builder.Services.AddScoped<LiveArenaService>();
 builder.Services.AddScoped<StreakService>();
@@ -167,6 +168,10 @@ if (autoMigrate || seedDemo)
     {
         await db.Database.MigrateAsync();
         await GameSeed.SeedAsync(db);
+        // Backfill default 6 languages (EN, DE, FR, ES, RU, AR) + A1-C2 levels for all existing tenants.
+        var allTenants = await db.Tenants.Select(t => t.Id).ToListAsync();
+        foreach (var tid in allTenants)
+            await DefaultLanguageSeeder.EnsureForTenantAsync(db, tid);
     }
     if (seedDemo)
     {

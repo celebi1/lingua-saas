@@ -35,6 +35,7 @@ class UserModel {
   final bool smsOptIn;
   final bool emailOptIn;
   final bool pushOptIn;
+  final bool mustChangePassword;
 
   const UserModel({
     required this.id,
@@ -49,6 +50,7 @@ class UserModel {
     this.smsOptIn = true,
     this.emailOptIn = true,
     this.pushOptIn = true,
+    this.mustChangePassword = false,
   });
 
   factory UserModel.fromJson(Map<String, dynamic> j) => UserModel(
@@ -64,6 +66,26 @@ class UserModel {
         smsOptIn: j['smsOptIn'] as bool? ?? true,
         emailOptIn: j['emailOptIn'] as bool? ?? true,
         pushOptIn: j['pushOptIn'] as bool? ?? true,
+        mustChangePassword: j['mustChangePassword'] as bool? ?? false,
+      );
+
+  UserModel copyWith({
+    bool? mustChangePassword,
+  }) =>
+      UserModel(
+        id: id,
+        tenantId: tenantId,
+        tenantName: tenantName,
+        email: email,
+        fullName: fullName,
+        phone: phone,
+        role: role,
+        preferredLang: preferredLang,
+        isActive: isActive,
+        smsOptIn: smsOptIn,
+        emailOptIn: emailOptIn,
+        pushOptIn: pushOptIn,
+        mustChangePassword: mustChangePassword ?? this.mustChangePassword,
       );
 
   bool get isStaff => role == 'Teacher' || role == 'Director';

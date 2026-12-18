@@ -53,8 +53,17 @@ public class ClassesController(ClassService svc, HomeworkService homework) : Con
     [HttpGet("{classId:guid}/students"), Authorize(Roles = $"{Roles.Director},{Roles.Teacher}")]
     public async Task<IActionResult> Students(Guid classId) => Ok(await svc.ListStudentsAsync(classId));
 
+    [HttpGet("{classId:guid}/students/history"), Authorize(Roles = $"{Roles.Director},{Roles.Teacher}")]
+    public async Task<IActionResult> StudentHistory(Guid classId) => Ok(await svc.ListStudentHistoryAsync(classId));
+
     [HttpPost("{classId:guid}/students"), Authorize(Roles = $"{Roles.Director},{Roles.Teacher}")]
     public async Task<IActionResult> AddStudent(Guid classId, AddStudentDto dto) { await svc.AddStudentAsync(classId, dto.StudentId); return NoContent(); }
+
+    [HttpPost("{classId:guid}/students/{studentId:guid}/remove"), Authorize(Roles = $"{Roles.Director},{Roles.Teacher}")]
+    public async Task<IActionResult> RemoveStudent(Guid classId, Guid studentId) { await svc.RemoveStudentAsync(classId, studentId); return NoContent(); }
+
+    [HttpPost("{classId:guid}/students/{studentId:guid}/transfer"), Authorize(Roles = $"{Roles.Director},{Roles.Teacher}")]
+    public async Task<IActionResult> TransferStudent(Guid classId, Guid studentId, TransferStudentDto dto) { await svc.TransferStudentAsync(classId, studentId, dto); return NoContent(); }
 
     [HttpGet("{classId:guid}/homework"), Authorize(Roles = $"{Roles.Director},{Roles.Teacher},{Roles.Student}")]
     public async Task<IActionResult> Homework(Guid classId) => Ok(await homework.ListAsync(classId));

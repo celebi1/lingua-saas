@@ -15,6 +15,7 @@ public class User : Entity
     public bool IsActive { get; set; } = true;
     public bool IsAnonymized { get; set; }
     public DateTime? AnonymizedAtUtc { get; set; }
+    public bool MustChangePassword { get; set; }
 
     // Notification preferences
     public bool SmsOptIn { get; set; } = true;

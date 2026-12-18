@@ -29,6 +29,10 @@ public class TenantNotificationSettings : TenantEntity
     public string TemplateAbsence { get; set; } = "Sayın veli, {OgrenciAdi} {Tarih} tarihindeki {Sinif} dersine katılmamıştır.";
     public string TemplatePayment { get; set; } = "Sayın veli, {OgrenciAdi} için {Tarih} vadeli taksit hatırlatması: {Tutar} TL.";
     public string TemplateExam { get; set; } = "Sayın veli, {OgrenciAdi} {Sinif} sınavını tamamladı. Başarı: %{Puan}.";
+    public string QuietHoursStart { get; set; } = "09:00";
+    public string QuietHoursEnd { get; set; } = "21:00";
+    public int PaymentReminderDaysBefore { get; set; } = 3;
+    public bool StripTurkishChars { get; set; }
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
@@ -50,15 +54,18 @@ public record TenantLevelDto(Guid Id, Guid LanguageId, string Code, string Name,
 public record UpsertLevelDto([Required, MaxLength(30)] string Code, [Required, MaxLength(100)] string Name, int SortOrder = 0, bool IsActive = true);
 
 public record NotificationSettingsDto(
-    TenantSmsProvider SmsProvider, string? SmsUsername, bool HasPassword, string? SmsSenderHeader,
+    TenantSmsProvider SmsProvider, string? SmsUsername, bool HasPassword, string? SmsPasswordMasked, string? SmsSenderHeader,
     bool SmsEnabled, bool AutoSmsOnAbsence, bool AutoSmsOnPaymentDue, bool AutoSmsOnExamResult, bool AutoSmsOnMakeupLesson,
-    string TemplateAbsence, string TemplatePayment, string TemplateExam);
+    string TemplateAbsence, string TemplatePayment, string TemplateExam,
+    string QuietHoursStart, string QuietHoursEnd, int PaymentReminderDaysBefore, bool StripTurkishChars);
 
 public record UpdateNotificationSettingsDto(
     TenantSmsProvider SmsProvider, [MaxLength(150)] string? SmsUsername, [MaxLength(300)] string? SmsPassword,
     [MaxLength(50)] string? SmsSenderHeader, bool SmsEnabled,
     bool AutoSmsOnAbsence, bool AutoSmsOnPaymentDue, bool AutoSmsOnExamResult, bool AutoSmsOnMakeupLesson,
-    [Required, MaxLength(500)] string TemplateAbsence, [Required, MaxLength(500)] string TemplatePayment, [Required, MaxLength(500)] string TemplateExam);
+    [Required, MaxLength(500)] string TemplateAbsence, [Required, MaxLength(500)] string TemplatePayment, [Required, MaxLength(500)] string TemplateExam,
+    [MaxLength(5)] string? QuietHoursStart = null, [MaxLength(5)] string? QuietHoursEnd = null,
+    [Range(0, 30)] int? PaymentReminderDaysBefore = null, bool? StripTurkishChars = null);
 
 public record TestSmsDto([Required, MaxLength(30)] string PhoneNumber, [MaxLength(500)] string? Message);
 public record SmsLogDto(Guid Id, Guid? UserId, string? UserName, string PhoneNumber, string EventType, string MessageBody, SmsLogStatus Status, string? ProviderResponse, DateTime CreatedAtUtc);
@@ -139,11 +146,16 @@ public static class DefaultLanguageSeeder
                 db.Languages.Add(lang);
                 addedAny = true;
             }
-            else if (lang.Levels.Count == 0)
+            else
             {
                 for (var i = 0; i < Cefr.Length; i++)
-                    db.Levels.Add(new Level { TenantId = tenantId, LanguageId = lang.Id, Code = Cefr[i], Name = Cefr[i], OrderNo = i + 1, IsActive = true });
-                addedAny = true;
+                {
+                    var lvCode = Cefr[i];
+                    if (lang.Levels.Any(lv => string.Equals(lv.Code, lvCode, StringComparison.OrdinalIgnoreCase) || string.Equals(lv.Name, lvCode, StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    db.Levels.Add(new Level { TenantId = tenantId, LanguageId = lang.Id, Code = lvCode, Name = lvCode, OrderNo = i + 1, IsActive = true });
+                    addedAny = true;
+                }
             }
         }
         if (addedAny) await db.SaveChangesAsync(ct);
@@ -163,8 +175,9 @@ public class TenantSmsSender(AppDbContext db, IConfiguration cfg, IEnumerable<IS
         var settings = await db.TenantNotificationSettings.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.TenantId == tenantId, ct)
             ?? new TenantNotificationSettings { TenantId = tenantId };
 
-        var phone = phoneNumber.Trim();
-        var log = new SmsLog { TenantId = tenantId, UserId = userId, PhoneNumber = phone, EventType = eventType, MessageBody = message };
+        var phone = PhoneHelper.NormalizeTr(phoneNumber, required: true)!;
+        var finalMsg = settings.StripTurkishChars ? PhoneHelper.StripTurkish(message) : message;
+        var log = new SmsLog { TenantId = tenantId, UserId = userId, PhoneNumber = phone, EventType = eventType, MessageBody = finalMsg };
 
         if (!isTest && !settings.SmsEnabled)
         {
@@ -198,7 +211,7 @@ public class TenantSmsSender(AppDbContext db, IConfiguration cfg, IEnumerable<IS
             {
                 try
                 {
-                    var outcome = await provider.SendAsync(phone, message, smsCfg, ct);
+                    var outcome = await provider.SendAsync(phone, finalMsg, smsCfg, ct);
                     log.Status = outcome.Status == "Sent" ? SmsLogStatus.Sent : SmsLogStatus.Failed;
                     log.ProviderResponse = outcome.Error ?? outcome.Status;
                 }
@@ -311,7 +324,7 @@ public class SettingsService(AppDbContext db, ITenantContext tenant, IConfigurat
         var s = await GetOrCreateNotifAsync();
         s.SmsProvider = dto.SmsProvider;
         s.SmsUsername = dto.SmsUsername?.Trim();
-        if (!string.IsNullOrWhiteSpace(dto.SmsPassword))
+        if (!string.IsNullOrWhiteSpace(dto.SmsPassword) && dto.SmsPassword.Trim() != "••••••••")
             s.SmsPasswordEncrypted = SecretBox.Encrypt(dto.SmsPassword.Trim(), cfg);
         s.SmsSenderHeader = dto.SmsSenderHeader?.Trim();
         s.SmsEnabled = dto.SmsEnabled;
@@ -322,6 +335,10 @@ public class SettingsService(AppDbContext db, ITenantContext tenant, IConfigurat
         s.TemplateAbsence = dto.TemplateAbsence.Trim();
         s.TemplatePayment = dto.TemplatePayment.Trim();
         s.TemplateExam = dto.TemplateExam.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.QuietHoursStart)) s.QuietHoursStart = dto.QuietHoursStart.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.QuietHoursEnd)) s.QuietHoursEnd = dto.QuietHoursEnd.Trim();
+        if (dto.PaymentReminderDaysBefore is { } days) s.PaymentReminderDaysBefore = days;
+        if (dto.StripTurkishChars is { } strip) s.StripTurkishChars = strip;
         s.UpdatedAtUtc = Utc.Now;
         await db.SaveChangesAsync();
         return ToDto(s);
@@ -342,10 +359,16 @@ public class SettingsService(AppDbContext db, ITenantContext tenant, IConfigurat
             r.PhoneNumber, r.EventType, r.MessageBody, r.Status, r.ProviderResponse, r.CreatedAtUtc)).ToList();
     }
 
-    private static NotificationSettingsDto ToDto(TenantNotificationSettings s) => new(
-        s.SmsProvider, s.SmsUsername, !string.IsNullOrEmpty(s.SmsPasswordEncrypted), s.SmsSenderHeader,
-        s.SmsEnabled, s.AutoSmsOnAbsence, s.AutoSmsOnPaymentDue, s.AutoSmsOnExamResult, s.AutoSmsOnMakeupLesson,
-        s.TemplateAbsence, s.TemplatePayment, s.TemplateExam);
+    private static NotificationSettingsDto ToDto(TenantNotificationSettings s)
+    {
+        var has = !string.IsNullOrEmpty(s.SmsPasswordEncrypted);
+        return new(s.SmsProvider, s.SmsUsername, has, has ? "••••••••" : null, s.SmsSenderHeader,
+            s.SmsEnabled, s.AutoSmsOnAbsence, s.AutoSmsOnPaymentDue, s.AutoSmsOnExamResult, s.AutoSmsOnMakeupLesson,
+            s.TemplateAbsence, s.TemplatePayment, s.TemplateExam,
+            string.IsNullOrWhiteSpace(s.QuietHoursStart) ? "09:00" : s.QuietHoursStart,
+            string.IsNullOrWhiteSpace(s.QuietHoursEnd) ? "21:00" : s.QuietHoursEnd,
+            s.PaymentReminderDaysBefore, s.StripTurkishChars);
+    }
 }
 
 // ---------- Controller ----------

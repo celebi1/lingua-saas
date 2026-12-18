@@ -122,7 +122,11 @@ public class GameSessionService(AppDbContext db, ITenantContext tenant, ClassAcc
         return new(s.Id, s.Mode, s.ItemCount, s.CorrectCount, s.SuccessPercent, s.Score, s.Xp, s.Passed, required, results);
     }
 
-    private static readonly GameMode[] ArcadeModes = [GameMode.Runner3D, GameMode.Meteor3D, GameMode.BossBattle2D, GameMode.BubbleRush2D];
+    private static readonly GameMode[] ArcadeModes =
+    [
+        GameMode.Runner3D, GameMode.Meteor3D, GameMode.BossBattle2D, GameMode.BubbleRush2D,
+        GameMode.Tower3D, GameMode.SentenceBridge2D, GameMode.SpellingBlitz2D, GameMode.MemoryFlip2D
+    ];
 
     /// <summary>Completes a 2D/3D arcade game run: saves XP/score/stars, updates SRS priorities, streak and weekly leaderboard.</summary>
     public async Task<ArcadeCompleteResultDto> CompleteArcadeAsync(CompleteArcadeGameDto dto)

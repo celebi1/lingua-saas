@@ -7,7 +7,7 @@ namespace Lingua.Api.Modules.Games;
 
 [ApiController, Authorize, Route("api/v1")]
 public class GamesController(GameContentService content, GameSessionService sessions,
-    GameAssignmentService assignments, GameReportService reports) : ControllerBase
+    GameAssignmentService assignments, GameReportService reports, GameProfileAndCatalogService catalog) : ControllerBase
 {
     private const string Editors = $"{Roles.SuperAdmin},{Roles.Director},{Roles.Teacher}";
     private const string Staff = $"{Roles.Director},{Roles.Teacher}";
@@ -61,6 +61,31 @@ public class GamesController(GameContentService content, GameSessionService sess
 
     [HttpGet("games/arcade-bests"), Authorize(Roles = Roles.Student)]
     public async Task<IActionResult> ArcadeBests() => Ok(await sessions.GetMyArcadeBestsAsync());
+
+    // ----- Dynamic Catalog Filters, Student Profile & Personalized Deck -----
+    [HttpGet("games/catalog-filters")]
+    public async Task<IActionResult> CatalogFilters([FromQuery] TargetLang languageCode = TargetLang.EN)
+        => Ok(await catalog.GetCatalogFiltersAsync(languageCode));
+
+    [HttpGet("games/my-profile"), Authorize(Roles = Roles.Student)]
+    public async Task<IActionResult> MyProfile([FromQuery] TargetLang? languageCode)
+        => languageCode is { } l ? Ok(await catalog.GetMyProfileAsync(l)) : Ok(await catalog.ListMyProfilesAsync());
+
+    [HttpPut("games/my-profile"), Authorize(Roles = Roles.Student)]
+    public async Task<IActionResult> UpdateMyProfile(UpdateStudentProfileDto dto)
+        => Ok(await catalog.UpsertMyProfileAsync(dto));
+
+    [HttpPost("games/placement/start"), Authorize(Roles = Roles.Student)]
+    public async Task<IActionResult> StartPlacement(StartPlacementMiniDto dto)
+        => Ok(await catalog.StartPlacementAsync(dto.LanguageCode));
+
+    [HttpPost("games/placement/submit"), Authorize(Roles = Roles.Student)]
+    public async Task<IActionResult> SubmitPlacement(SubmitPlacementMiniDto dto)
+        => Ok(await catalog.SubmitPlacementAsync(dto));
+
+    [HttpGet("games/personalized-deck"), Authorize(Roles = Roles.Student)]
+    public async Task<IActionResult> PersonalizedDeck([FromQuery] TargetLang languageCode = TargetLang.EN, [FromQuery] int count = 15)
+        => Ok(await catalog.GetPersonalizedDeckAsync(languageCode, count));
 
     // ----- Assignments -----
     [HttpGet("classes/{classId:guid}/game-assignments"), Authorize(Roles = $"{Staff},{Roles.Student}")]

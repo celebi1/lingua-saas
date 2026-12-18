@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { KvkkConsentModal } from './components/KvkkConsentModal';
+import { ForceChangePasswordGate } from './components/ForceChangePasswordGate';
 import { AppLayout } from './layouts/AppLayout';
 import { LoginPage } from './features/auth/LoginPage';
 import { ParentDashboard, StudentDashboard, TeacherDashboard } from './features/auth/Dashboards';
@@ -56,6 +57,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <BrandingSync />
+      <ForceChangePasswordGate />
       <KvkkConsentModal />
       <Routes>
         <Route path="/login" element={<LoginPage />} />

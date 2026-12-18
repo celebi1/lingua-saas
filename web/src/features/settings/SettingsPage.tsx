@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BellRing,
   Globe2,
@@ -6,6 +6,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   Send,
   Trash2,
 } from 'lucide-react';
@@ -34,10 +35,71 @@ import {
   labelClass,
 } from '../../components/Ui';
 import { BrandingPage } from '../tenants/BrandingPage';
+import { formatTrPhone, normalizeTrPhoneOrEmpty } from '../../components/phoneMask';
 
 type SettingsTab = 'languages' | 'notifications' | 'general';
+type TemplateKey = 'absence' | 'payment' | 'exam';
 
 const TEMPLATE_HINTS = ['{OgrenciAdi}', '{Tarih}', '{Sinif}', '{Tutar}', '{Puan}'];
+
+const TR_CHAR_MAP: Record<string, string> = {
+  ç: 'c',
+  Ç: 'C',
+  ğ: 'g',
+  Ğ: 'G',
+  ı: 'i',
+  İ: 'I',
+  ö: 'o',
+  Ö: 'O',
+  ş: 's',
+  Ş: 'S',
+  ü: 'u',
+  Ü: 'U',
+};
+
+function stripTurkish(text: string): string {
+  return text.replace(/[çÇğĞıİöÖşŞüÜ]/g, (ch) => TR_CHAR_MAP[ch] ?? ch);
+}
+
+function getSmsMetrics(text: string, stripTurkishChars: boolean) {
+  const effectiveText = stripTurkishChars ? stripTurkish(text) : text;
+  const length = effectiveText.length;
+  const hasUnicode = /[^\x00-\x7F]/.test(effectiveText);
+  const segments =
+    length === 0
+      ? 0
+      : hasUnicode
+        ? length <= 70
+          ? 1
+          : Math.ceil(length / 67)
+        : length <= 160
+          ? 1
+          : Math.ceil(length / 153);
+  const singleLimit = hasUnicode ? 70 : 155;
+  return { length, hasUnicode, segments, singleLimit };
+}
+
+function SmsCounter({
+  text,
+  stripTurkishChars,
+}: {
+  text: string;
+  stripTurkishChars: boolean;
+}) {
+  const { length, hasUnicode, segments, singleLimit } = getSmsMetrics(text, stripTurkishChars);
+  const isUnicodeWarning = hasUnicode;
+  return (
+    <p
+      className={`mt-1 text-[11px] ${
+        isUnicodeWarning ? 'font-medium text-amber-700' : 'text-slate-500'
+      }`}
+    >
+      {length} / {singleLimit} karakter · {segments} SMS
+      {hasUnicode && !stripTurkishChars && ' — UCS-2 (Türkçe karakter)'}
+      {hasUnicode && stripTurkishChars && ' — UCS-2 (özel karakter)'}
+    </p>
+  );
+}
 
 const SMS_STATUS_META: Record<
   SmsLogStatus,
@@ -654,8 +716,14 @@ function SmsAndNotificationsTab() {
   const [smsEnabled, setSmsEnabled] = useState(false);
   const [smsUsername, setSmsUsername] = useState('');
   const [smsPassword, setSmsPassword] = useState('');
+  const [smsPasswordMasked, setSmsPasswordMasked] = useState<string | null>(null);
   const [hasPassword, setHasPassword] = useState(false);
   const [smsSenderHeader, setSmsSenderHeader] = useState('');
+
+  const [quietHoursStart, setQuietHoursStart] = useState('09:00');
+  const [quietHoursEnd, setQuietHoursEnd] = useState('21:00');
+  const [paymentReminderDaysBefore, setPaymentReminderDaysBefore] = useState(3);
+  const [stripTurkishChars, setStripTurkishChars] = useState(false);
 
   const [autoSmsOnAbsence, setAutoSmsOnAbsence] = useState(false);
   const [autoSmsOnPaymentDue, setAutoSmsOnPaymentDue] = useState(false);
@@ -665,6 +733,11 @@ function SmsAndNotificationsTab() {
   const [templateAbsence, setTemplateAbsence] = useState('');
   const [templatePayment, setTemplatePayment] = useState('');
   const [templateExam, setTemplateExam] = useState('');
+
+  const lastFocusedTemplate = useRef<TemplateKey>('absence');
+  const absenceRef = useRef<HTMLTextAreaElement | null>(null);
+  const paymentRef = useRef<HTMLTextAreaElement | null>(null);
+  const examRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Test SMS
   const [testPhone, setTestPhone] = useState('');
@@ -678,6 +751,54 @@ function SmsAndNotificationsTab() {
   // SMS Logs
   const [logs, setLogs] = useState<SmsLogDto[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const [logStatusFilter, setLogStatusFilter] = useState<'ALL' | SmsLogStatus>('ALL');
+  const [logSearch, setLogSearch] = useState('');
+
+  const filteredLogs = useMemo(() => {
+    const q = logSearch.trim().toLowerCase();
+    return logs.filter((log) => {
+      if (logStatusFilter !== 'ALL' && log.status !== logStatusFilter) return false;
+      if (!q) return true;
+      return (
+        log.eventType.toLowerCase().includes(q) ||
+        log.phoneNumber.toLowerCase().includes(q) ||
+        (log.userName ?? '').toLowerCase().includes(q) ||
+        log.messageBody.toLowerCase().includes(q)
+      );
+    });
+  }, [logs, logStatusFilter, logSearch]);
+
+  function insertTemplateVariable(variable: string) {
+    const key = lastFocusedTemplate.current;
+    const map: Record<
+      TemplateKey,
+      {
+        value: string;
+        set: (v: string) => void;
+        ref: React.RefObject<HTMLTextAreaElement | null>;
+      }
+    > = {
+      absence: { value: templateAbsence, set: setTemplateAbsence, ref: absenceRef },
+      payment: { value: templatePayment, set: setTemplatePayment, ref: paymentRef },
+      exam: { value: templateExam, set: setTemplateExam, ref: examRef },
+    };
+    const target = map[key];
+    const el = target.ref.current;
+    if (el && typeof el.selectionStart === 'number' && typeof el.selectionEnd === 'number') {
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const next = target.value.slice(0, start) + variable + target.value.slice(end);
+      target.set(next);
+      window.requestAnimationFrame(() => {
+        el.focus();
+        const caret = start + variable.length;
+        el.setSelectionRange(caret, caret);
+      });
+    } else {
+      const sep = target.value && !target.value.endsWith(' ') ? ' ' : '';
+      target.set(target.value + sep + variable);
+    }
+  }
 
   async function loadLogs() {
     setLoadingLogs(true);
@@ -696,8 +817,13 @@ function SmsAndNotificationsTab() {
     setSmsEnabled(d.smsEnabled);
     setSmsUsername(d.smsUsername ?? '');
     setSmsPassword('');
+    setSmsPasswordMasked(d.smsPasswordMasked ?? null);
     setHasPassword(d.hasPassword);
     setSmsSenderHeader(d.smsSenderHeader ?? '');
+    setQuietHoursStart(d.quietHoursStart || '09:00');
+    setQuietHoursEnd(d.quietHoursEnd || '21:00');
+    setPaymentReminderDaysBefore(d.paymentReminderDaysBefore ?? 3);
+    setStripTurkishChars(Boolean(d.stripTurkishChars));
     setAutoSmsOnAbsence(d.autoSmsOnAbsence);
     setAutoSmsOnPaymentDue(d.autoSmsOnPaymentDue);
     setAutoSmsOnExamResult(d.autoSmsOnExamResult);
@@ -737,10 +863,12 @@ function SmsAndNotificationsTab() {
     setError(null);
     setSuccess(null);
     try {
+      const trimmedPwd = smsPassword.trim();
+      const shouldSendPassword = Boolean(trimmedPwd && trimmedPwd !== (smsPasswordMasked ?? ''));
       const payload = {
         smsProvider,
         smsUsername: smsUsername.trim() || null,
-        ...(smsPassword.trim() ? { smsPassword: smsPassword.trim() } : {}),
+        ...(shouldSendPassword ? { smsPassword: trimmedPwd } : {}),
         smsSenderHeader: smsSenderHeader.trim() || null,
         smsEnabled,
         autoSmsOnAbsence,
@@ -750,6 +878,10 @@ function SmsAndNotificationsTab() {
         templateAbsence,
         templatePayment,
         templateExam,
+        quietHoursStart: quietHoursStart || '09:00',
+        quietHoursEnd: quietHoursEnd || '21:00',
+        paymentReminderDaysBefore: Math.max(0, Number(paymentReminderDaysBefore) || 0),
+        stripTurkishChars,
       };
       const res = await api.put<NotificationSettingsDto>('/settings/notifications', payload);
       applySettings(res.data);
@@ -768,7 +900,7 @@ function SmsAndNotificationsTab() {
     setTestResult(null);
     try {
       const res = await api.post<SmsLogDto>('/settings/notifications/test-sms', {
-        phoneNumber: testPhone.trim(),
+        phoneNumber: normalizeTrPhoneOrEmpty(testPhone) ?? testPhone.trim(),
         message: testMessage.trim() || undefined,
       });
       const log = res.data;
@@ -852,7 +984,11 @@ function SmsAndNotificationsTab() {
                   type="password"
                   className={inputClass}
                   autoComplete="new-password"
-                  placeholder={hasPassword ? 'Kayıtlı (değiştirmek için yazın)' : 'API şifresi'}
+                  placeholder={
+                    hasPassword
+                      ? smsPasswordMasked || 'Kayıtlı (değiştirmek için yazın)'
+                      : 'API şifresi'
+                  }
                   value={smsPassword}
                   onChange={(e) => setSmsPassword(e.target.value)}
                 />
@@ -906,15 +1042,70 @@ function SmsAndNotificationsTab() {
               </div>
             </div>
 
+            <div className="border-t border-slate-100 pt-4">
+              <h3 className="mb-3 text-sm font-semibold text-slate-900">Gönderim Kuralları</h3>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label className={labelClass}>Gönderim Saat Aralığı</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="time"
+                      className={inputClass}
+                      value={quietHoursStart}
+                      onChange={(e) => setQuietHoursStart(e.target.value)}
+                    />
+                    <span className="text-xs text-slate-400">–</span>
+                    <input
+                      type="time"
+                      className={inputClass}
+                      value={quietHoursEnd}
+                      onChange={(e) => setQuietHoursEnd(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className={labelClass}>Taksit Hatırlatma Gün Sayısı</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    className={inputClass}
+                    value={paymentReminderDaysBefore}
+                    onChange={(e) => setPaymentReminderDaysBefore(Number(e.target.value))}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900">
+                      Türkçe karakterleri sadeleştir
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      ç, ğ, ı, ö, ş, ü → GSM-7 (daha az SMS)
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={stripTurkishChars}
+                    onChange={setStripTurkishChars}
+                    ariaLabel="Türkçe karakterleri sadeleştir"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div className="space-y-3.5 border-t border-slate-100 pt-4">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">Mesaj Şablonları</h3>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-slate-500">Değişkenler:</span>
+                  <span className="text-[11px] text-slate-500">Değişkenler (eklemek için tıklayın):</span>
                   {TEMPLATE_HINTS.map((hint) => (
-                    <Badge key={hint} tone="slate" className="font-mono text-[10px]">
+                    <button
+                      key={hint}
+                      type="button"
+                      onClick={() => insertTemplateVariable(hint)}
+                      className="inline-flex cursor-pointer items-center rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-700 ring-1 ring-slate-200 transition-colors ring-inset hover:bg-indigo-50 hover:text-indigo-700 hover:ring-indigo-200"
+                    >
                       {hint}
-                    </Badge>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -922,32 +1113,41 @@ function SmsAndNotificationsTab() {
               <div>
                 <label className={labelClass}>Devamsızlık Şablonu</label>
                 <textarea
+                  ref={absenceRef}
                   rows={2}
                   className={inputClass}
                   placeholder="Sayın veli, {OgrenciAdi} {Tarih} tarihli {Sinif} dersine katılmamıştır."
                   value={templateAbsence}
+                  onFocus={() => { lastFocusedTemplate.current = 'absence'; }}
                   onChange={(e) => setTemplateAbsence(e.target.value)}
                 />
+                <SmsCounter text={templateAbsence} stripTurkishChars={stripTurkishChars} />
               </div>
               <div>
                 <label className={labelClass}>Taksit Hatırlatma Şablonu</label>
                 <textarea
+                  ref={paymentRef}
                   rows={2}
                   className={inputClass}
                   placeholder="Sayın veli, {OgrenciAdi} için {Tarih} vadeli {Tutar} tutarında ödemeniz bulunmaktadır."
                   value={templatePayment}
+                  onFocus={() => { lastFocusedTemplate.current = 'payment'; }}
                   onChange={(e) => setTemplatePayment(e.target.value)}
                 />
+                <SmsCounter text={templatePayment} stripTurkishChars={stripTurkishChars} />
               </div>
               <div>
                 <label className={labelClass}>Sınav Sonucu Şablonu</label>
                 <textarea
+                  ref={examRef}
                   rows={2}
                   className={inputClass}
                   placeholder="Sayın veli, {OgrenciAdi} {Sinif} sınavından {Puan} puan almıştır."
                   value={templateExam}
+                  onFocus={() => { lastFocusedTemplate.current = 'exam'; }}
                   onChange={(e) => setTemplateExam(e.target.value)}
                 />
+                <SmsCounter text={templateExam} stripTurkishChars={stripTurkishChars} />
               </div>
             </div>
 
@@ -972,11 +1172,12 @@ function SmsAndNotificationsTab() {
                 <label className={labelClass}>Telefon Numarası</label>
                 <input
                   type="tel"
+                  inputMode="tel"
                   required
                   className={inputClass}
-                  placeholder="05XX XXX XX XX"
+                  placeholder="0 (5XX) XXX XX XX"
                   value={testPhone}
-                  onChange={(e) => setTestPhone(e.target.value)}
+                  onChange={(e) => setTestPhone(formatTrPhone(e.target.value))}
                 />
               </div>
               <div>
@@ -999,14 +1200,40 @@ function SmsAndNotificationsTab() {
 
       {/* SMS Logs Table */}
       <Card className="overflow-hidden">
-        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">Son Gönderilen SMS Logları</h2>
-            <p className="text-xs text-slate-500">En fazla son 100 kayıt görüntülenir</p>
+            <p className="text-xs text-slate-500">
+              {filteredLogs.length === logs.length
+                ? `En fazla son 100 kayıt görüntülenir (${logs.length})`
+                : `${logs.length} kayıttan ${filteredLogs.length} tanesi gösteriliyor`}
+            </p>
           </div>
-          <Button size="sm" variant="secondary" loading={loadingLogs} onClick={() => void loadLogs()}>
-            <RefreshCw className="h-3.5 w-3.5" /> Yenile
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              value={logStatusFilter}
+              onChange={(e) => setLogStatusFilter(e.target.value as 'ALL' | SmsLogStatus)}
+            >
+              <option value="ALL">Durum: Tümü</option>
+              <option value="Sent">Gönderildi</option>
+              <option value="Failed">Başarısız</option>
+              <option value="SkippedOptOut">İzin Yok</option>
+            </select>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Olay veya telefon ara..."
+                className="w-48 rounded-lg border border-slate-200 bg-white py-1.5 pr-2.5 pl-8 text-xs text-slate-700 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                value={logSearch}
+                onChange={(e) => setLogSearch(e.target.value)}
+              />
+            </div>
+            <Button size="sm" variant="secondary" loading={loadingLogs} onClick={() => void loadLogs()}>
+              <RefreshCw className="h-3.5 w-3.5" /> Yenile
+            </Button>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -1023,14 +1250,14 @@ function SmsAndNotificationsTab() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {logs.length === 0 ? (
+              {filteredLogs.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-500">
-                    Henüz SMS kaydı bulunmuyor.
+                    {logs.length === 0 ? 'Henüz SMS kaydı bulunmuyor.' : 'Filtreye uygun SMS kaydı bulunamadı.'}
                   </td>
                 </tr>
               ) : (
-                logs.map((log) => {
+                filteredLogs.map((log) => {
                   const meta = SMS_STATUS_META[log.status] ?? {
                     label: log.status,
                     tone: 'slate' as const,

@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useRef, useState } from 'react';
 import axios from 'axios';
 import { ArrowLeft, Award, Flame, Heart, Pause, Play, RotateCcw, Sparkles, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { API_URL, api } from '../api/client';
-import type { ArcadeCompleteResultDto, ArcadeGameType, TargetLang } from '../api/types';
+import type { ArcadeCompleteResultDto, ArcadeGameType, GameDifficulty, TargetLang } from '../api/types';
 import { DirectionalText } from '../components/DirectionalText';
 import { BossBattle2DGame } from './BossBattle2DGame';
 import { BubbleRush2DGame } from './BubbleRush2DGame';
@@ -11,6 +11,22 @@ import { ARCADE_TITLES, type ArcadeFinishPayload, type ArcadeHudState, type Arca
 
 const Runner3DGame = lazy(() => import('./Runner3DGame').then((m) => ({ default: m.Runner3DGame })));
 const Meteor3DGame = lazy(() => import('./Meteor3DGame').then((m) => ({ default: m.Meteor3DGame })));
+const Tower3DGame = lazy(() => import('./Tower3DGame').then((m) => ({ default: m.Tower3DGame })));
+const SentenceBridge2DGame = lazy(() =>
+  import('./SentenceBridge2DGame').then((m) => ({ default: m.SentenceBridge2DGame })),
+);
+const SpellingBlitz2DGame = lazy(() =>
+  import('./SpellingBlitz2DGame').then((m) => ({ default: m.SpellingBlitz2DGame })),
+);
+const MemoryFlip2DGame = lazy(() =>
+  import('./MemoryFlip2DGame').then((m) => ({ default: m.MemoryFlip2DGame })),
+);
+
+const DIFFICULTY_META: Record<GameDifficulty, { label: string; cls: string }> = {
+  Easy: { label: 'Rahat', cls: 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200' },
+  Normal: { label: 'Standart', cls: 'border-white/15 bg-white/10 text-slate-200' },
+  Hard: { label: 'Uzman', cls: 'border-rose-400/45 bg-rose-500/25 text-rose-200' },
+};
 
 export interface GameShellProps {
   gameType: ArcadeGameType;
@@ -18,6 +34,7 @@ export interface GameShellProps {
   language: TargetLang;
   level: string;
   unitNo: number;
+  difficulty?: GameDifficulty;
   classId?: string | null;
   assignmentId?: string | null;
   embedded?: boolean;
@@ -50,6 +67,7 @@ export function GameShell({
   language,
   level,
   unitNo,
+  difficulty = 'Normal',
   classId,
   assignmentId,
   embedded = false,
@@ -143,6 +161,7 @@ export function GameShell({
   const gameProps = {
     words,
     language,
+    difficulty,
     paused: hud.paused || Boolean(finishPayload),
     onHudChange: handleHudChange,
     onFinish: (p: ArcadeFinishPayload) => {
@@ -168,9 +187,19 @@ export function GameShell({
             </button>
           )}
           <div className="hidden sm:block">
-            <p className="text-xs font-bold tracking-wide text-white/95">{ARCADE_TITLES[gameType]}</p>
+            <div className="flex items-center gap-1.5">
+              <p className="text-xs font-bold tracking-wide text-white/95">{ARCADE_TITLES[gameType]}</p>
+              {difficulty !== 'Normal' && (
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-bold backdrop-blur-md ${DIFFICULTY_META[difficulty].cls}`}
+                >
+                  {DIFFICULTY_META[difficulty].label}
+                </span>
+              )}
+            </div>
             <p className="text-[10px] text-slate-300">
-              {language} · {level} · Ünite {unitNo}
+              {language} · {level}
+              {unitNo > 0 ? ` · Ünite ${unitNo}` : ' · Karma'}
             </p>
           </div>
           {/* Lives */}
@@ -239,14 +268,20 @@ export function GameShell({
           fallback={
             <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-slate-950 text-slate-300">
               <div className="h-9 w-9 animate-spin rounded-full border-3 border-indigo-400 border-t-transparent" />
-              <p className="text-sm font-medium">3D sahne yükleniyor...</p>
+              <p className="text-sm font-medium">
+                {gameType.endsWith('3D') ? '3D sahne yükleniyor...' : 'Oyun yükleniyor...'}
+              </p>
             </div>
           }
         >
           {gameType === 'Runner3D' && <Runner3DGame key={runKey} {...gameProps} />}
           {gameType === 'Meteor3D' && <Meteor3DGame key={runKey} {...gameProps} />}
+          {gameType === 'Tower3D' && <Tower3DGame key={runKey} {...gameProps} />}
           {gameType === 'BossBattle2D' && <BossBattle2DGame key={runKey} {...gameProps} />}
           {gameType === 'BubbleRush2D' && <BubbleRush2DGame key={runKey} {...gameProps} />}
+          {gameType === 'SentenceBridge2D' && <SentenceBridge2DGame key={runKey} {...gameProps} />}
+          {gameType === 'SpellingBlitz2D' && <SpellingBlitz2DGame key={runKey} {...gameProps} />}
+          {gameType === 'MemoryFlip2D' && <MemoryFlip2DGame key={runKey} {...gameProps} />}
         </Suspense>
       </main>
 

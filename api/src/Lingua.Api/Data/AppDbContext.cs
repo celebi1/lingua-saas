@@ -52,6 +52,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
     public DbSet<GameSession> GameSessions => Set<GameSession>();
     public DbSet<GameSessionItem> GameSessionItems => Set<GameSessionItem>();
     public DbSet<SrsState> SrsStates => Set<SrsState>();
+    public DbSet<StudentLanguageProfile> StudentLanguageProfiles => Set<StudentLanguageProfile>();
     public DbSet<StudentStreak> StudentStreaks => Set<StudentStreak>();
     public DbSet<LiveArenaSession> LiveArenaSessions => Set<LiveArenaSession>();
     public DbSet<LiveArenaParticipant> LiveArenaParticipants => Set<LiveArenaParticipant>();
@@ -278,7 +279,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
         });
         b.Entity<ClassStudent>(e =>
         {
-            e.HasIndex(x => new { x.ClassId, x.StudentId }).IsUnique();
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.HasIndex(x => new { x.ClassId, x.StudentId }).IsUnique().HasFilter("\"IsActive\" = true");
+            e.HasQueryFilter(x => (tenant.IsSuperAdmin || x.TenantId == tenant.TenantId) && x.IsActive);
             e.HasOne<SchoolClass>().WithMany().HasForeignKey(x => x.ClassId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.StudentId).OnDelete(DeleteBehavior.Restrict);
         });
@@ -410,6 +413,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
             e.HasOne<User>().WithMany().HasForeignKey(x => x.StudentId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<VocabularyItem>().WithMany().HasForeignKey(x => x.VocabularyItemId).OnDelete(DeleteBehavior.Cascade);
         });
+        b.Entity<StudentLanguageProfile>(e =>
+        {
+            e.Property(x => x.LanguageCode).HasConversion<string>().HasMaxLength(2);
+            e.Property(x => x.CurrentLevel).HasMaxLength(10);
+            e.Property(x => x.PreferredDifficulty).HasConversion<string>().HasMaxLength(16);
+            e.HasIndex(x => new { x.StudentId, x.LanguageCode }).IsUnique();
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.StudentId).OnDelete(DeleteBehavior.Cascade);
+        });
         b.Entity<StudentStreak>(e =>
         {
             e.HasIndex(x => x.StudentId).IsUnique();
@@ -479,7 +490,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
     }
 
     private static readonly HashSet<string> AuditedEntities =
-        [nameof(AttendanceRecord), nameof(ExamAttempt), nameof(Installment), nameof(PaymentTransaction), nameof(User), nameof(ClassChatSettings)];
+        [nameof(AttendanceRecord), nameof(ExamAttempt), nameof(Installment), nameof(PaymentTransaction), nameof(User), nameof(ClassChatSettings), nameof(ClassStudent)];
     private static readonly HashSet<string> SensitiveProps = ["PasswordHash", "TokenHash"];
 
     public override Task<int> SaveChangesAsync(CancellationToken ct = default)

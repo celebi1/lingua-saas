@@ -4,13 +4,14 @@ import {
   CalendarDays,
   CheckCircle2,
   DoorOpen,
+  FileDown,
   Plus,
   RefreshCw,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react';
-import { api, getErrorMessage } from '../../api/client';
+import { api, downloadAuthenticatedFile, getErrorMessage } from '../../api/client';
 import type {
   AbsenceCandidateDto,
   ClassDto,
@@ -270,6 +271,7 @@ export function SchedulingPage() {
   const [classStudents, setClassStudents] = useState<ClassStudentDto[]>([]);
 
   const [saving, setSaving] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const loadSlots = useCallback(async (cid: string, tid: string, rid: string) => {
@@ -536,6 +538,23 @@ export function SchedulingPage() {
     }
   }
 
+  async function handleExportPdf() {
+    setDownloadingPdf(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (filterClassId) params.set('classId', filterClassId);
+      if (filterTeacherId) params.set('teacherId', filterTeacherId);
+      if (filterRoomId) params.set('roomId', filterRoomId);
+      const qs = params.toString() ? `?${params.toString()}` : '';
+      await downloadAuthenticatedFile(`/schedule/export.pdf${qs}`, 'ders-programi.pdf');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Ders programı PDF indirilemedi.'));
+    } finally {
+      setDownloadingPdf(false);
+    }
+  }
+
   return (
     <div>
       <PageHeader
@@ -543,6 +562,11 @@ export function SchedulingPage() {
         subtitle="Haftalık ders programı, derslikler ve telafi derslerini takip edin"
         actions={
           <>
+            {tab === 'weekly' && (
+              <Button variant="secondary" loading={downloadingPdf} onClick={() => void handleExportPdf()}>
+                <FileDown className="h-4 w-4" /> PDF İndir
+              </Button>
+            )}
             {tab === 'weekly' && isDirector && (
               <Button onClick={() => openCreateSlotDrawer()}>
                 <Plus className="h-4 w-4" /> Ders Ekle

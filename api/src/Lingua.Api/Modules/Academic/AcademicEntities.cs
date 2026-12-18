@@ -64,10 +64,18 @@ public class SchoolClass : TenantEntity
     public Guid TeacherId { get; set; }
 }
 
+public enum EnrollmentStatus { Active, Removed, Transferred }
+
 public class ClassStudent : TenantEntity
 {
     public Guid ClassId { get; set; }
     public Guid StudentId { get; set; }
+    public bool IsActive { get; set; } = true;
+    public DateTime EnrolledAtUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? LeftAtUtc { get; set; }
+    public EnrollmentStatus Status { get; set; } = EnrollmentStatus.Active;
+    public Guid? TransferredToClassId { get; set; }
+    public string? TransferReason { get; set; }
 }
 
 public class Homework : TenantEntity

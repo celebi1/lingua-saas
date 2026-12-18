@@ -8,6 +8,7 @@ import {
   computeStars,
   pickOptions,
   shuffle,
+  speedMultiplier,
   type ArcadeGameProps,
   type ArcadeWord,
 } from './types';
@@ -211,7 +212,7 @@ function disposeSceneResources(
 }
 
 export function Runner3DGame(props: ArcadeGameProps) {
-  const { words, language, paused, onHudChange, onFinish } = props;
+  const { words, language, paused, difficulty, onHudChange, onFinish } = props;
   const [webglFailed, setWebglFailed] = useState<boolean>(() => !isWebGLAvailable());
   const [currentWord, setCurrentWord] = useState<ArcadeWord | null>(null);
   const [waveNumber, setWaveNumber] = useState(1);
@@ -222,6 +223,7 @@ export function Runner3DGame(props: ArcadeGameProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const pausedRef = useRef(paused);
+  const speedMultRef = useRef(speedMultiplier(difficulty));
   const wordsRef = useRef(words);
   const onHudChangeRef = useRef(onHudChange);
   const onFinishRef = useRef(onFinish);
@@ -233,6 +235,10 @@ export function Runner3DGame(props: ArcadeGameProps) {
   useEffect(() => {
     pausedRef.current = paused;
   }, [paused]);
+
+  useEffect(() => {
+    speedMultRef.current = speedMultiplier(difficulty);
+  }, [difficulty]);
 
   useEffect(() => {
     onHudChangeRef.current = onHudChange;
@@ -740,7 +746,7 @@ export function Runner3DGame(props: ArcadeGameProps) {
         }
 
         const progress = state.queue.length > 1 ? state.waveIdx / (state.queue.length - 1) : 0;
-        const speed = BASE_SPEED + progress * (MAX_SPEED - BASE_SPEED);
+        const speed = (BASE_SPEED + progress * (MAX_SPEED - BASE_SPEED)) * speedMultRef.current;
 
         // Scroll grid bars
         for (const bar of gridBars) {

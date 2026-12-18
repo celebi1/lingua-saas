@@ -4,8 +4,14 @@ export type Role = 'SuperAdmin' | 'Director' | 'Teacher' | 'Student' | 'Parent';
 export type TargetLang = 'EN' | 'DE' | 'FR' | 'RU' | 'AR' | 'ES';
 export type AttendanceStatus = 'Present' | 'Absent' | 'Late' | 'Excused';
 export type QuestionMode = 'Text' | 'Photo';
-export type GameMode = 'Flashcards' | 'MatchBlitz' | 'SentenceBuilder' | 'Cloze' | 'Listening' | 'Runner3D' | 'Meteor3D' | 'BossBattle2D' | 'BubbleRush2D';
-export type ArcadeGameType = 'Runner3D' | 'Meteor3D' | 'BossBattle2D' | 'BubbleRush2D';
+export type GameMode =
+  | 'Flashcards' | 'MatchBlitz' | 'SentenceBuilder' | 'Cloze' | 'Listening'
+  | 'Runner3D' | 'Meteor3D' | 'BossBattle2D' | 'BubbleRush2D'
+  | 'Tower3D' | 'SentenceBridge2D' | 'SpellingBlitz2D' | 'MemoryFlip2D';
+export type ArcadeGameType =
+  | 'Runner3D' | 'Meteor3D' | 'BossBattle2D' | 'BubbleRush2D'
+  | 'Tower3D' | 'SentenceBridge2D' | 'SpellingBlitz2D' | 'MemoryFlip2D';
+export type GameDifficulty = 'Easy' | 'Normal' | 'Hard';
 export type GrammarKind = 'Cloze' | 'SentenceBuilder';
 export type GameItemKind = 'Vocabulary' | 'Grammar';
 export type AppointmentStatus = 'Requested' | 'Approved' | 'Rejected' | 'Cancelled';
@@ -29,13 +35,21 @@ export const GAME_MODES: { value: GameMode; label: string; desc: string }[] = [
   { value: 'Meteor3D', label: '3D Meteor Savunması', desc: 'Yaklaşan asteroidleri lazerle yok et' },
   { value: 'BossBattle2D', label: 'Ünite Boss Savaşı', desc: 'Doğru cevaplarla ünite canavarını yen' },
   { value: 'BubbleRush2D', label: 'Balon Patlatma', desc: 'Eşleşen kelime baloncuklarını patlat' },
+  { value: 'Tower3D', label: '3D Kelime Kulesi', desc: 'Doğru cevaplarla neon kuleyi yükselt' },
+  { value: 'SentenceBridge2D', label: 'Cümle Köprüsü', desc: 'Eksik kelimeleri seçip köprüyü tamamla' },
+  { value: 'SpellingBlitz2D', label: 'Harf Fırtınası', desc: 'Harf bloklarıyla yabancı kelimeyi yaz' },
+  { value: 'MemoryFlip2D', label: 'Hafıza Kartları', desc: 'Kelime–anlam çiftlerini süreye karşı eşle' },
 ];
 
 export const ARCADE_GAMES: { value: ArcadeGameType; label: string; badge: '3D' | '2D'; desc: string; gradient: string }[] = [
   { value: 'Runner3D', label: '3D Kelime Koşucusu', badge: '3D', desc: '3 şeritli neon pistte hızlanarak doğru anlam kapısından geç!', gradient: 'from-fuchsia-600 via-purple-600 to-indigo-700' },
   { value: 'Meteor3D', label: '3D Meteor Savunması', badge: '3D', desc: 'Uzaydan yaklaşan asteroidleri doğru anlamı seçip lazerle vur!', gradient: 'from-sky-600 via-blue-700 to-slate-900' },
+  { value: 'Tower3D', label: '3D Kelime Kulesi', badge: '3D', desc: 'Doğru cevaplarla 3D neon blokları kuleye yerleştir, göğe yüksel!', gradient: 'from-violet-600 via-indigo-600 to-cyan-600' },
   { value: 'BossBattle2D', label: 'Ünite Boss Savaşı', badge: '2D', desc: 'Hızlı cevap kombolarıyla 100 HP ünite canavarını alt et!', gradient: 'from-rose-600 via-orange-600 to-amber-600' },
   { value: 'BubbleRush2D', label: 'Balon Patlatma', badge: '2D', desc: 'Seken renkli baloncuklarda eşleşen kelime çiftlerini patlat!', gradient: 'from-emerald-500 via-teal-600 to-cyan-700' },
+  { value: 'SentenceBridge2D', label: 'Cümle Köprüsü', badge: '2D', desc: 'Köprüdeki eksik kelimeleri doğru sırayla koyup karşıya geç!', gradient: 'from-amber-500 via-orange-500 to-rose-600' },
+  { value: 'SpellingBlitz2D', label: 'Harf Fırtınası', badge: '2D', desc: 'Karışık harf bloklarına tıkla veya klavyeyle kelimeyi kur!', gradient: 'from-pink-600 via-fuchsia-600 to-purple-700' },
+  { value: 'MemoryFlip2D', label: 'Hafıza Kartları', badge: '2D', desc: 'Kartları çevir, kelime–anlam çiftlerini hamle bonusuyla eşle!', gradient: 'from-teal-500 via-emerald-600 to-green-700' },
 ];
 
 export const ROLE_LABELS: Record<Role, string> = {
@@ -62,6 +76,7 @@ export interface UserDto {
   emailOptIn?: boolean;
   pushOptIn?: boolean;
   smsConsentUpdatedAtUtc?: string | null;
+  mustChangePassword?: boolean;
 }
 
 export interface AuthResponseDto {
@@ -69,6 +84,7 @@ export interface AuthResponseDto {
   refreshToken: string;
   expiresAtUtc: string;
   user: UserDto;
+  mustChangePassword?: boolean;
 }
 
 export interface ChildDto {
@@ -173,6 +189,21 @@ export interface ClassStudentDto {
   id: string;
   fullName: string;
   email: string;
+}
+
+export type EnrollmentStatus = 'Active' | 'Removed' | 'Transferred';
+
+export interface ClassStudentHistoryDto {
+  enrollmentId: string;
+  studentId: string;
+  fullName: string;
+  email: string;
+  status: EnrollmentStatus;
+  enrolledAtUtc: string;
+  leftAtUtc: string | null;
+  transferredToClassId: string | null;
+  transferredToClassName: string | null;
+  transferReason: string | null;
 }
 
 export interface SubmissionDto {
@@ -480,6 +511,46 @@ export interface ArcadeCompleteResultDto {
   bestScore: number;
   bestStars: number;
   passed: boolean | null;
+}
+
+export interface CatalogUnitDto { unitNo: number; wordCount: number; }
+export interface CatalogLevelDto { level: string; wordCount: number; units: CatalogUnitDto[]; }
+export interface CatalogFiltersDto {
+  languageCode: TargetLang;
+  defaultLanguage: TargetLang | null;
+  defaultLevel: string | null;
+  levels: CatalogLevelDto[];
+}
+
+export interface StudentLanguageProfileDto {
+  languageCode: TargetLang;
+  currentLevel: string;
+  preferredDifficulty: GameDifficulty;
+  placementCompletedAtUtc: string | null;
+}
+
+export interface PlacementMiniQuestionDto {
+  orderNo: number;
+  itemId: string;
+  level: string;
+  word: string;
+  isRtl: boolean;
+  grammarTag: string | null;
+  options: string[];
+}
+
+export interface PlacementMiniStartResponse {
+  languageCode: TargetLang;
+  questions: PlacementMiniQuestionDto[];
+}
+
+export interface PlacementMiniResultDto {
+  languageCode: TargetLang;
+  correctCount: number;
+  totalQuestions: number;
+  percent: number;
+  assignedLevel: string;
+  profile: StudentLanguageProfileDto;
 }
 export interface AssignmentProgressDto {
   assignmentId: string;
@@ -980,6 +1051,7 @@ export interface NotificationSettingsDto {
   smsProvider: TenantSmsProvider;
   smsUsername: string | null;
   hasPassword: boolean;
+  smsPasswordMasked?: string | null;
   smsSenderHeader: string | null;
   smsEnabled: boolean;
   autoSmsOnAbsence: boolean;
@@ -989,6 +1061,21 @@ export interface NotificationSettingsDto {
   templateAbsence: string;
   templatePayment: string;
   templateExam: string;
+  quietHoursStart?: string;
+  quietHoursEnd?: string;
+  paymentReminderDaysBefore?: number;
+  stripTurkishChars?: boolean;
+}
+
+export type ResetPasswordMode = 'TemporaryPassword' | 'ResetToUsername' | 'GenerateResetCode';
+
+export interface AdminResetPasswordResponseDto {
+  mode: ResetPasswordMode;
+  temporaryPassword: string | null;
+  resetCode: string | null;
+  expiresAtUtc: string | null;
+  mustChangePassword: boolean;
+  message: string;
 }
 
 export interface SmsLogDto {

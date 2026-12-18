@@ -238,12 +238,14 @@ public class InstallmentReminderJob(
     public async Task RunAsync()
     {
         var today = DateOnly.FromDateTime(Utc.Now);
-        var horizon = DateTime.SpecifyKind(today.AddDays(3).ToDateTime(TimeOnly.MaxValue), DateTimeKind.Utc);
         var tenantIds = await db.Tenants.Where(t => t.IsActive).Select(t => t.Id).ToListAsync();
 
         foreach (var tid in tenantIds)
         {
             tenantSetter.Use(tid);
+            var notifCfg = await db.TenantNotificationSettings.FirstOrDefaultAsync();
+            var daysBefore = Math.Clamp(notifCfg?.PaymentReminderDaysBefore ?? 3, 0, 30);
+            var horizon = DateTime.SpecifyKind(today.AddDays(daysBefore).ToDateTime(TimeOnly.MaxValue), DateTimeKind.Utc);
             var due = await (from i in db.Installments
                              join c in db.StudentContracts on i.ContractId equals c.Id
                              where i.Status != InstallmentStatus.Paid && i.DueDateUtc <= horizon
@@ -265,7 +267,6 @@ public class InstallmentReminderJob(
 
                 if (inst.LastRemindedDateUtc == today) continue; // At most once per day per installment.
 
-                var notifCfg = await db.TenantNotificationSettings.FirstOrDefaultAsync();
                 var rem = inst.Amount - inst.PaidAmount;
                 var sName = sNames.GetValueOrDefault(row.StudentId, "Öğrenci");
                 var title = isOverdue ? "Geciken taksit hatırlatması" : "Yaklaşan taksit hatırlatması";

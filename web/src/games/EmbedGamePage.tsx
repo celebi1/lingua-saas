@@ -3,12 +3,28 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { AlertTriangle, ArrowLeft } from 'lucide-react';
 import { API_URL } from '../api/client';
-import type { ArcadeCompleteResultDto, ArcadeGameType, TargetLang, VocabularyDto } from '../api/types';
+import type {
+  ArcadeCompleteResultDto,
+  ArcadeGameType,
+  GameDifficulty,
+  TargetLang,
+  VocabularyDto,
+} from '../api/types';
 import { GameShell } from './GameShell';
 import type { ArcadeWord } from './types';
 
-const VALID_GAMES = new Set<string>(['Runner3D', 'Meteor3D', 'BossBattle2D', 'BubbleRush2D']);
+const VALID_GAMES = new Set<string>([
+  'Runner3D',
+  'Meteor3D',
+  'Tower3D',
+  'BossBattle2D',
+  'BubbleRush2D',
+  'SentenceBridge2D',
+  'SpellingBlitz2D',
+  'MemoryFlip2D',
+]);
 const VALID_LANGS = new Set<string>(['EN', 'DE', 'FR', 'RU', 'AR', 'ES']);
+const VALID_DIFFICULTIES = new Set<string>(['Easy', 'Normal', 'Hard']);
 
 function postMobileBridge(payload: Record<string, unknown>) {
   const msg = JSON.stringify(payload);
@@ -54,7 +70,12 @@ export function EmbedGamePage() {
   const langParam = (searchParams.get('lang') ?? 'EN').toUpperCase();
   const language: TargetLang = VALID_LANGS.has(langParam) ? (langParam as TargetLang) : 'EN';
   const level = (searchParams.get('level') ?? 'A1').trim() || 'A1';
-  const unitNo = Math.max(1, Number(searchParams.get('unit') ?? '1') || 1);
+  const rawUnit = (searchParams.get('unit') ?? '').trim().toLowerCase();
+  const unitNo = rawUnit === '' ? 1 : rawUnit === 'all' || rawUnit === '0' ? 0 : Math.max(1, Number(rawUnit) || 1);
+  const diffParam = (searchParams.get('difficulty') ?? 'Normal').trim();
+  const difficulty: GameDifficulty = VALID_DIFFICULTIES.has(diffParam) ? (diffParam as GameDifficulty) : 'Normal';
+  const rawPersonalized = (searchParams.get('personalized') ?? '').trim().toLowerCase();
+  const personalized = rawPersonalized === 'true' || rawPersonalized === '1';
   const wordSetId = searchParams.get('wordSetId') || null;
   const classId = searchParams.get('classId') || null;
   const assignmentId = searchParams.get('assignmentId') || null;
@@ -112,20 +133,36 @@ export function EmbedGamePage() {
 
     async function load() {
       try {
-        const primaryParams: Record<string, string | number> = { language };
-        if (wordSetId) {
-          primaryParams.wordSetId = wordSetId;
-        } else {
-          primaryParams.level = level;
-          primaryParams.unitNo = unitNo;
-          if (classId) primaryParams.classId = classId;
+        let pool: VocabularyDto[] = [];
+
+        if (personalized) {
+          try {
+            const rp = await axios.get<VocabularyDto[]>(`${API_URL}/api/v1/games/personalized-deck`, {
+              headers,
+              params: { languageCode: language, count: 15 },
+            });
+            if (Array.isArray(rp.data)) pool = rp.data;
+          } catch {
+            // Fall back to regular vocabulary endpoint below
+          }
         }
 
-        const r1 = await axios.get<VocabularyDto[]>(`${API_URL}/api/v1/games/vocabulary`, {
-          headers,
-          params: primaryParams,
-        });
-        let pool = r1.data;
+        if (pool.length < 4) {
+          const primaryParams: Record<string, string | number> = { language };
+          if (wordSetId) {
+            primaryParams.wordSetId = wordSetId;
+          } else {
+            primaryParams.level = level;
+            if (unitNo > 0) primaryParams.unitNo = unitNo;
+            if (classId) primaryParams.classId = classId;
+          }
+
+          const r1 = await axios.get<VocabularyDto[]>(`${API_URL}/api/v1/games/vocabulary`, {
+            headers,
+            params: primaryParams,
+          });
+          pool = [...pool, ...r1.data];
+        }
 
         if (pool.length < 4) {
           const r2 = await axios.get<VocabularyDto[]>(`${API_URL}/api/v1/games/vocabulary`, {
@@ -163,7 +200,7 @@ export function EmbedGamePage() {
     return () => {
       cancelled = true;
     };
-  }, [classId, gameType, language, level, token, unitNo, wordSetId]);
+  }, [classId, gameType, language, level, personalized, token, unitNo, wordSetId]);
 
   const handleExit = useCallback(() => {
     postMobileBridge({ type: 'GAME_EXIT' });
@@ -220,7 +257,8 @@ export function EmbedGamePage() {
       words={words}
       language={language}
       level={level}
-      unitNo={unitNo}
+      unitNo={personalized ? 0 : unitNo}
+      difficulty={difficulty}
       classId={classId}
       assignmentId={assignmentId}
       embedded

@@ -1,4 +1,4 @@
-import type { ArcadeGameType, TargetLang } from '../api/types';
+import type { ArcadeGameType, GameDifficulty, TargetLang } from '../api/types';
 
 export interface ArcadeWord {
   id: string;
@@ -35,15 +35,26 @@ export interface ArcadeGameProps {
   words: ArcadeWord[];
   language: TargetLang;
   paused: boolean;
+  difficulty?: GameDifficulty;
   onHudChange: (patch: Partial<ArcadeHudState>) => void;
   onFinish: (payload: ArcadeFinishPayload) => void;
+}
+
+export function speedMultiplier(difficulty: GameDifficulty = 'Normal'): number {
+  if (difficulty === 'Easy') return 0.78;
+  if (difficulty === 'Hard') return 1.28;
+  return 1.0;
 }
 
 export const ARCADE_TITLES: Record<ArcadeGameType, string> = {
   Runner3D: '3D Kelime Koşucusu',
   Meteor3D: '3D Meteor Savunması',
+  Tower3D: '3D Kelime Kulesi',
   BossBattle2D: 'Ünite Boss Savaşı',
   BubbleRush2D: 'Balon Patlatma',
+  SentenceBridge2D: 'Cümle Köprüsü',
+  SpellingBlitz2D: 'Harf Fırtınası',
+  MemoryFlip2D: 'Hafıza Kartları',
 };
 
 export function shuffle<T>(arr: readonly T[]): T[] {

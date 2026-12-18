@@ -11,6 +11,7 @@ import 'package:just_audio/just_audio.dart';
 import 'api_client.dart';
 import 'auth_provider.dart';
 import 'config.dart';
+import 'lesson_countdown_service.dart';
 import 'models.dart';
 import 'theme.dart';
 
@@ -507,8 +508,13 @@ class _PreferencesDialogState extends State<_PreferencesDialog> {
   late bool _smsOptIn;
   late bool _emailOptIn;
   late bool _pushOptIn;
+  bool _countdownEnabled = false;
+  bool _countdownLoading = false;
   bool _submitting = false;
   String? _error;
+
+  bool get _supportsCountdown =>
+      widget.user.isStudent || widget.user.isTeacher;
 
   @override
   void initState() {
@@ -517,6 +523,29 @@ class _PreferencesDialogState extends State<_PreferencesDialog> {
     _smsOptIn = widget.user.smsOptIn;
     _emailOptIn = widget.user.emailOptIn;
     _pushOptIn = widget.user.pushOptIn;
+    if (_supportsCountdown) {
+      _loadCountdownPref();
+    }
+  }
+
+  Future<void> _loadCountdownPref() async {
+    setState(() => _countdownLoading = true);
+    final enabled = await LessonCountdownService.isEnabled();
+    if (!mounted) return;
+    setState(() {
+      _countdownEnabled = enabled;
+      _countdownLoading = false;
+    });
+  }
+
+  Future<void> _toggleCountdown(bool value) async {
+    setState(() {
+      _countdownEnabled = value;
+      _countdownLoading = true;
+    });
+    await LessonCountdownService.setEnabled(value, widget.dio);
+    if (!mounted) return;
+    setState(() => _countdownLoading = false);
   }
 
   @override
@@ -614,6 +643,17 @@ class _PreferencesDialogState extends State<_PreferencesDialog> {
                     ? null
                     : (v) => setState(() => _pushOptIn = v),
               ),
+              if (_supportsCountdown) ...[
+                const Divider(height: 16),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Canlı Ders Geri Sayım Bildirimi'),
+                  value: _countdownEnabled,
+                  onChanged: (_submitting || _countdownLoading)
+                      ? null
+                      : _toggleCountdown,
+                ),
+              ],
             ],
           ),
         ),

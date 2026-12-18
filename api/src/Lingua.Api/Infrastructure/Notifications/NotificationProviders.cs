@@ -387,7 +387,9 @@ public class NotificationDispatcher(
 
         try
         {
-            var outcome = await provider.SendAsync(phone, $"{req.Title}: {req.Body}", activeCfg, ct);
+            var rawText = $"{req.Title}: {req.Body}";
+            var smsText = notifCfg?.StripTurkishChars == true ? PhoneHelper.StripTurkish(rawText) : rawText;
+            var outcome = await provider.SendAsync(phone, smsText, activeCfg, ct);
             if (outcome.Status == "Sent" && !useOwn && tenant is not null)
             {
                 tenant.SmsCredit = Math.Max(0, tenant.SmsCredit - 1);

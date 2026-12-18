@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../features/appointments/appointments_screen.dart';
 import '../features/attendance/attendance_screen.dart';
 import '../features/attendance/director_reports_screen.dart';
+import '../features/auth/force_change_password_screen.dart';
 import '../features/auth/login_screen.dart';
 import '../features/chat/chat_screen.dart';
 import '../features/curriculum/curriculum_screen.dart';
@@ -51,11 +52,20 @@ final routerProvider = Provider<GoRouter>((ref) {
         return loc == '/login' ? null : '/login';
       }
 
+      if (auth.user!.mustChangePassword) {
+        return loc == '/force-change-password'
+            ? null
+            : '/force-change-password';
+      }
+
       final role = auth.user?.role;
       final home = homeForRole(role);
       if (home == '/login') return '/login';
 
-      if (loc == '/splash' || loc == '/login' || loc == '/') {
+      if (loc == '/splash' ||
+          loc == '/login' ||
+          loc == '/' ||
+          loc == '/force-change-password') {
         return home;
       }
 
@@ -74,6 +84,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/login',
         builder: (_, __) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/force-change-password',
+        builder: (_, __) => const ForceChangePasswordScreen(),
       ),
       // Student shell
       StatefulShellRoute.indexedStack(
