@@ -12,6 +12,21 @@ subprojects {
 subprojects {
     project.evaluationDependsOn(":app")
 }
+subprojects {
+    if (project.name != "app") {
+        project.beforeEvaluate {
+            def appFlutter = rootProject.project(":app").extensions.findByName("flutter")
+            if (!project.ext.has("flutter")) {
+                project.ext.flutter = [
+                    compileSdkVersion: 36,
+                    targetSdkVersion : 35,
+                    minSdkVersion    : 24,
+                    ndkVersion       : appFlutter?.ndkVersion
+                ]
+            }
+        }
+    }
+}
 
 tasks.register("clean", Delete) {
     delete rootProject.buildDir
