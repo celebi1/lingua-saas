@@ -42,9 +42,14 @@ export interface UserDto {
   email: string;
   fullName: string;
   phone: string | null;
+  phoneNumber?: string | null;
   role: Role;
   preferredLang: string;
   isActive: boolean;
+  smsOptIn?: boolean;
+  emailOptIn?: boolean;
+  pushOptIn?: boolean;
+  smsConsentUpdatedAtUtc?: string | null;
 }
 
 export interface AuthResponseDto {
@@ -345,6 +350,7 @@ export interface VocabularyDto {
   id: string;
   tenantId: string | null;
   classId: string | null;
+  wordSetId: string | null;
   language: TargetLang;
   level: string;
   unitNo: number;
@@ -890,4 +896,75 @@ export interface JoinArenaResult {
   status: LiveArenaStatus;
   questionCount: number;
   secondsPerQuestion: number;
+}
+
+export type ArenaSourceType = 'Global' | 'TenantSet' | 'Mixed';
+export type VocabQuestionType = 'TargetToTr' | 'TrToTarget' | 'Cloze';
+
+export interface WordSetDto {
+  id: string;
+  name: string;
+  description: string | null;
+  language: TargetLang;
+  level: string;
+  unitNo: number;
+  wordCount: number;
+  createdAtUtc: string;
+}
+
+export interface PendingResetCodeDto {
+  userId: string;
+  fullName: string;
+  email: string;
+  code: string;
+  expiresAtUtc: string;
+}
+
+// ---- Tenant Settings & SMS ----
+export type TenantSmsProvider = 'Mock' | 'Netgsm' | 'IletiMerkezi';
+export type SmsLogStatus = 'Sent' | 'Failed' | 'SkippedOptOut';
+
+export interface TenantLanguageDto {
+  id: string;
+  code: TargetLang;
+  name: string;
+  isActive: boolean;
+  sortOrder: number;
+  levelCount: number;
+}
+
+export interface TenantLevelDto {
+  id: string;
+  languageId: string;
+  code: string;
+  name: string;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface NotificationSettingsDto {
+  smsProvider: TenantSmsProvider;
+  smsUsername: string | null;
+  hasPassword: boolean;
+  smsSenderHeader: string | null;
+  smsEnabled: boolean;
+  autoSmsOnAbsence: boolean;
+  autoSmsOnPaymentDue: boolean;
+  autoSmsOnExamResult: boolean;
+  autoSmsOnMakeupLesson: boolean;
+  templateAbsence: string;
+  templatePayment: string;
+  templateExam: string;
+}
+
+export interface SmsLogDto {
+  id: string;
+  userId: string | null;
+  userName: string | null;
+  phoneNumber: string;
+  eventType: string;
+  messageBody: string;
+  status: SmsLogStatus;
+  providerResponse: string | null;
+  createdAtUtc: string;
 }

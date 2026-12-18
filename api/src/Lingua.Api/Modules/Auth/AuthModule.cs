@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Lingua.Api.Common;
 using Lingua.Api.Data;
+using Lingua.Api.Infrastructure.Notifications;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -16,7 +17,11 @@ namespace Lingua.Api.Modules.Auth;
 // ---------- DTOs ----------
 public record LoginDto([Required, EmailAddress] string Email, [Required] string Password);
 public record RefreshRequestDto([Required] string RefreshToken);
-public record UserDto(Guid Id, Guid? TenantId, string? TenantName, string Email, string FullName, string? Phone, string Role, string PreferredLang, bool IsActive);
+public record UserDto(Guid Id, Guid? TenantId, string? TenantName, string Email, string FullName, string? Phone, string Role, string PreferredLang, bool IsActive,
+    bool SmsOptIn = true, bool EmailOptIn = true, bool PushOptIn = true, DateTime? SmsConsentUpdatedAtUtc = null)
+{
+    public string? PhoneNumber => Phone;
+}
 public record AuthResponseDto(string AccessToken, string RefreshToken, DateTime ExpiresAtUtc, UserDto User);
 
 public record CreateUserDto(
@@ -25,13 +30,36 @@ public record CreateUserDto(
     [Required, MaxLength(150)] string FullName,
     [MaxLength(30)] string? Phone,
     [Required] string Role,
-    Guid? TenantId);
+    Guid? TenantId,
+    [MaxLength(30)] string? PhoneNumber = null,
+    bool? SmsOptIn = null,
+    bool? EmailOptIn = null,
+    bool? PushOptIn = null);
 public record LinkParentStudentDto([Required] Guid ParentUserId, [Required] Guid StudentUserId);
 public record ChildDto(Guid Id, string FullName, string Email);
 public record ToggleActiveDto(bool IsActive);
+public record ChangePasswordDto([Required] string CurrentPassword, [Required, MinLength(6), MaxLength(100)] string NewPassword);
+public record ForgotPasswordDto([Required, EmailAddress] string Email);
+public record ForgotPasswordResponseDto(string Message, bool SentViaEmail);
+public record ResetPasswordDto([Required, EmailAddress] string Email, [Required, StringLength(6, MinimumLength = 6)] string Code, [Required, MinLength(6), MaxLength(100)] string NewPassword);
+public record AdminResetPasswordDto([MaxLength(100)] string? NewPassword);
+public record AdminResetPasswordResponseDto(string TemporaryPassword);
+public record PendingResetCodeDto(Guid UserId, string FullName, string Email, string Code, DateTime ExpiresAtUtc);
+public record UpdateUserDto(
+    [Required, MaxLength(150)] string FullName,
+    [Required, EmailAddress, MaxLength(200)] string Email,
+    [MaxLength(30)] string? Phone,
+    [Required] string Role,
+    bool IsActive,
+    [MaxLength(30)] string? PhoneNumber = null,
+    bool? SmsOptIn = null,
+    bool? EmailOptIn = null,
+    bool? PushOptIn = null);
+
+public record UpdatePreferencesDto([MaxLength(30)] string? PhoneNumber, bool SmsOptIn, bool EmailOptIn, bool PushOptIn);
 
 // ---------- Service ----------
-public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration cfg)
+public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration cfg, IEmailProvider emailProvider)
 {
     private static readonly PasswordHasher<User> Hasher = new();
     private const int AccessMinutes = 60;
@@ -98,7 +126,7 @@ public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration 
         var tIds = users.Where(u => u.TenantId != null).Select(u => u.TenantId!.Value).Distinct().ToList();
         var tNames = await db.Tenants.Where(t => tIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => t.Name);
         return users.Select(u => new UserDto(u.Id, u.TenantId, u.TenantId is { } id && tNames.TryGetValue(id, out var n) ? n : null,
-            u.Email, u.FullName, u.Phone, u.Role, u.PreferredLang, u.IsActive)).ToList();
+            u.Email, u.FullName, u.Phone, u.Role, u.PreferredLang, u.IsActive, u.SmsOptIn, u.EmailOptIn, u.PushOptIn, u.SmsConsentUpdatedAtUtc)).ToList();
     }
 
     public async Task<UserDto> CreateUserAsync(CreateUserDto dto)
@@ -137,10 +165,13 @@ public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration 
         if (await db.Users.IgnoreQueryFilters().AnyAsync(u => u.Email.ToLower() == email))
             throw AppException.Conflict("Bu e-posta adresi zaten kayıtlı.");
 
+        var resolvedPhone = string.IsNullOrWhiteSpace(dto.Phone) ? dto.PhoneNumber?.Trim() : dto.Phone.Trim();
         var user = new User
         {
             TenantId = targetTenant, Email = email, FullName = dto.FullName.Trim(),
-            Phone = dto.Phone?.Trim(), Role = dto.Role, IsActive = true
+            Phone = resolvedPhone, Role = dto.Role, IsActive = true,
+            SmsOptIn = dto.SmsOptIn ?? true, EmailOptIn = dto.EmailOptIn ?? true, PushOptIn = dto.PushOptIn ?? true,
+            SmsConsentUpdatedAtUtc = dto.SmsOptIn.HasValue ? Utc.Now : null
         };
         user.PasswordHash = Hasher.HashPassword(user, dto.Password);
         db.Users.Add(user);
@@ -176,12 +207,175 @@ public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration 
         user.IsAnonymized = true;
         user.AnonymizedAtUtc = Utc.Now;
 
-        var tokens = await db.RefreshTokens.Where(t => t.UserId == user.Id && t.RevokedAtUtc == null).ToListAsync();
-        foreach (var t in tokens) t.RevokedAtUtc = Utc.Now;
+        await RevokeAllTokensAsync(user.Id);
         var devices = await db.UserDeviceTokens.IgnoreQueryFilters().Where(d => d.UserId == user.Id).ToListAsync();
         db.UserDeviceTokens.RemoveRange(devices);
 
         await db.SaveChangesAsync();
+    }
+
+    public async Task<UserDto> UpdateUserAsync(Guid id, UpdateUserDto dto)
+    {
+        IQueryable<User> q = tenant.IsSuperAdmin ? db.Users.IgnoreQueryFilters() : db.Users;
+        var user = await q.FirstOrDefaultAsync(u => u.Id == id) ?? throw AppException.NotFound("Kullanıcı");
+        if (!tenant.IsSuperAdmin && user.Role is Roles.SuperAdmin or Roles.Director)
+            throw AppException.Forbidden("Bu kullanıcıyı düzenleyemezsiniz.");
+        if (user.IsAnonymized) throw AppException.Conflict("Anonimleştirilmiş kullanıcı düzenlenemez.");
+
+        var validRoles = tenant.IsSuperAdmin
+            ? new[] { Roles.SuperAdmin, Roles.Director, Roles.Teacher, Roles.Student, Roles.Parent }
+            : [Roles.Teacher, Roles.Student, Roles.Parent];
+        if (!validRoles.Contains(dto.Role)) throw AppException.Forbidden("Bu rolü atayamazsınız.");
+
+        var email = dto.Email.Trim().ToLowerInvariant();
+        if (email != user.Email.ToLowerInvariant() &&
+            await db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id != id && u.Email.ToLower() == email))
+            throw AppException.Conflict("Bu e-posta adresi zaten başka bir kullanıcı tarafından kullanılıyor.");
+
+        // Quota check when activating or switching role into Student/Teacher.
+        if (user.TenantId is { } tid && dto.IsActive && (!user.IsActive || user.Role != dto.Role))
+        {
+            var t = await db.Tenants.FirstOrDefaultAsync(x => x.Id == tid);
+            if (t is not null && dto.Role == Roles.Student)
+            {
+                var count = await db.Users.IgnoreQueryFilters().CountAsync(u => u.TenantId == tid && u.Id != id && u.Role == Roles.Student && u.IsActive);
+                if (count >= t.MaxStudents) throw AppException.Conflict($"Öğrenci kotası doldu ({t.MaxStudents}).");
+            }
+            else if (t is not null && dto.Role == Roles.Teacher)
+            {
+                var count = await db.Users.IgnoreQueryFilters().CountAsync(u => u.TenantId == tid && u.Id != id && u.Role == Roles.Teacher && u.IsActive);
+                if (count >= t.MaxTeachers) throw AppException.Conflict($"Öğretmen kotası doldu ({t.MaxTeachers}).");
+            }
+        }
+
+        var resolvedPhone = dto.PhoneNumber is not null ? dto.PhoneNumber.Trim() : dto.Phone?.Trim();
+        user.FullName = dto.FullName.Trim();
+        user.Email = email;
+        user.Phone = string.IsNullOrWhiteSpace(resolvedPhone) ? null : resolvedPhone;
+        user.Role = dto.Role;
+        user.IsActive = dto.IsActive;
+        if (dto.SmsOptIn is { } so && so != user.SmsOptIn) { user.SmsOptIn = so; user.SmsConsentUpdatedAtUtc = Utc.Now; }
+        if (dto.EmailOptIn is { } eo) user.EmailOptIn = eo;
+        if (dto.PushOptIn is { } po) user.PushOptIn = po;
+        if (!dto.IsActive) await RevokeAllTokensAsync(user.Id);
+        await db.SaveChangesAsync();
+        return await ToDtoAsync(user);
+    }
+
+    public async Task<UserDto> UpdateMyPreferencesAsync(UpdatePreferencesDto dto)
+    {
+        var me = tenant.RequireUserId();
+        var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Id == me) ?? throw AppException.NotFound("Kullanıcı");
+        if (dto.PhoneNumber is not null) user.Phone = string.IsNullOrWhiteSpace(dto.PhoneNumber) ? null : dto.PhoneNumber.Trim();
+        if (dto.SmsOptIn != user.SmsOptIn) { user.SmsOptIn = dto.SmsOptIn; user.SmsConsentUpdatedAtUtc = Utc.Now; }
+        user.EmailOptIn = dto.EmailOptIn;
+        user.PushOptIn = dto.PushOptIn;
+        await db.SaveChangesAsync();
+        return await ToDtoAsync(user);
+    }
+
+    public async Task ChangePasswordAsync(ChangePasswordDto dto)
+    {
+        var me = tenant.RequireUserId();
+        var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Id == me) ?? throw AppException.NotFound("Kullanıcı");
+        if (Hasher.VerifyHashedPassword(user, user.PasswordHash, dto.CurrentPassword) == PasswordVerificationResult.Failed)
+            throw AppException.BadRequest("Mevcut şifreniz hatalı.");
+        user.PasswordHash = Hasher.HashPassword(user, dto.NewPassword);
+        await RevokeAllTokensAsync(user.Id);
+        await db.SaveChangesAsync();
+    }
+
+    public async Task<ForgotPasswordResponseDto> ForgotPasswordAsync(ForgotPasswordDto dto, CancellationToken ct)
+    {
+        var email = dto.Email.Trim().ToLowerInvariant();
+        var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Email.ToLower() == email && u.IsActive && !u.IsAnonymized, ct);
+        if (user is null)
+            return new("E-posta adresi sistemde kayıtlıysa 6 haneli sıfırlama kodu oluşturuldu (15 dk geçerlidir).", false);
+
+        var code = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+        var expires = Utc.Now.AddMinutes(15);
+        var sent = false;
+        try
+        {
+            var outcome = await emailProvider.SendAsync(user.Email, "Lingua Şifre Sıfırlama Kodu",
+                $"Merhaba {user.FullName},\n\nŞifre sıfırlama kodunuz: {code}\nBu kod 15 dakika boyunca geçerlidir.", ct);
+            sent = outcome.Status == "Sent";
+        }
+        catch { sent = false; }
+
+        db.PasswordResetCodes.Add(new PasswordResetCode
+        {
+            UserId = user.Id, TenantId = user.TenantId, CodeHash = Sha256(code),
+            PlainCodeForDirector = sent ? null : code, EmailSent = sent, ExpiresAtUtc = expires
+        });
+        await db.SaveChangesAsync(ct);
+
+        return sent
+            ? new("6 haneli sıfırlama kodu e-posta adresinize gönderildi (15 dk geçerlidir).", true)
+            : new("E-posta servisi aktif olmadığı için sıfırlama kodunuz oluşturuldu. Lütfen kurum yöneticinizden 6 haneli kodu isteyin (15 dk geçerlidir).", false);
+    }
+
+    public async Task ResetPasswordAsync(ResetPasswordDto dto)
+    {
+        var email = dto.Email.Trim().ToLowerInvariant();
+        var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Email.ToLower() == email && u.IsActive && !u.IsAnonymized)
+            ?? throw AppException.BadRequest("E-posta veya kod hatalı.");
+        var hash = Sha256(dto.Code.Trim());
+        var now = Utc.Now;
+        var entry = await db.PasswordResetCodes
+            .Where(c => c.UserId == user.Id && c.CodeHash == hash && c.UsedAtUtc == null && c.ExpiresAtUtc > now)
+            .OrderByDescending(c => c.CreatedAtUtc)
+            .FirstOrDefaultAsync()
+            ?? throw AppException.BadRequest("Kod geçersiz veya süresi dolmuş.");
+
+        entry.UsedAtUtc = now;
+        entry.PlainCodeForDirector = null;
+        user.PasswordHash = Hasher.HashPassword(user, dto.NewPassword);
+        await RevokeAllTokensAsync(user.Id);
+        await db.SaveChangesAsync();
+    }
+
+    public async Task<AdminResetPasswordResponseDto> AdminResetPasswordAsync(Guid id, AdminResetPasswordDto dto)
+    {
+        IQueryable<User> q = tenant.IsSuperAdmin ? db.Users.IgnoreQueryFilters() : db.Users;
+        var user = await q.FirstOrDefaultAsync(u => u.Id == id) ?? throw AppException.NotFound("Kullanıcı");
+        if (!tenant.IsSuperAdmin && user.Role is Roles.SuperAdmin or Roles.Director)
+            throw AppException.Forbidden("Bu kullanıcının şifresini sıfırlayamazsınız.");
+        if (user.IsAnonymized) throw AppException.Conflict("Anonimleştirilmiş kullanıcının şifresi sıfırlanamaz.");
+
+        var trimmed = dto.NewPassword?.Trim();
+        if (!string.IsNullOrEmpty(trimmed) && trimmed.Length < 6)
+            throw AppException.BadRequest("Yeni şifre en az 6 karakter olmalıdır.");
+        var pwd = string.IsNullOrEmpty(trimmed) ? GenerateTempPassword() : trimmed;
+        user.PasswordHash = Hasher.HashPassword(user, pwd);
+        await RevokeAllTokensAsync(user.Id);
+        await db.SaveChangesAsync();
+        return new(pwd);
+    }
+
+    public async Task<List<PendingResetCodeDto>> ListPendingResetCodesAsync()
+    {
+        var now = Utc.Now;
+        IQueryable<PasswordResetCode> q = db.PasswordResetCodes.Where(c => !c.EmailSent && c.UsedAtUtc == null && c.ExpiresAtUtc > now && c.PlainCodeForDirector != null);
+        if (!tenant.IsSuperAdmin) q = q.Where(c => c.TenantId == tenant.TenantId);
+        return await (from c in q.OrderByDescending(x => x.CreatedAtUtc)
+                      join u in db.Users.IgnoreQueryFilters() on c.UserId equals u.Id
+                      select new PendingResetCodeDto(u.Id, u.FullName, u.Email, c.PlainCodeForDirector!, c.ExpiresAtUtc)).ToListAsync();
+    }
+
+    private async Task RevokeAllTokensAsync(Guid userId)
+    {
+        var now = Utc.Now;
+        var tokens = await db.RefreshTokens.Where(t => t.UserId == userId && t.RevokedAtUtc == null).ToListAsync();
+        foreach (var t in tokens) t.RevokedAtUtc = now;
+    }
+
+    private static string GenerateTempPassword()
+    {
+        const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$";
+        var arr = new char[10];
+        for (var i = 0; i < arr.Length; i++) arr[i] = chars[RandomNumberGenerator.GetInt32(chars.Length)];
+        return new string(arr);
     }
 
     public async Task LinkParentStudentAsync(LinkParentStudentDto dto)
@@ -240,7 +434,8 @@ public class AuthService(AppDbContext db, ITenantContext tenant, IConfiguration 
     private async Task<UserDto> ToDtoAsync(User u)
     {
         var tName = u.TenantId is { } tid ? await db.Tenants.Where(t => t.Id == tid).Select(t => t.Name).FirstOrDefaultAsync() : null;
-        return new(u.Id, u.TenantId, tName, u.Email, u.FullName, u.Phone, u.Role, u.PreferredLang, u.IsActive);
+        return new(u.Id, u.TenantId, tName, u.Email, u.FullName, u.Phone, u.Role, u.PreferredLang, u.IsActive,
+            u.SmsOptIn, u.EmailOptIn, u.PushOptIn, u.SmsConsentUpdatedAtUtc);
     }
 
     private static string Sha256(string input) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
@@ -254,6 +449,10 @@ public class AuthController(AuthService auth) : ControllerBase
     [HttpPost("refresh")] public async Task<IActionResult> Refresh(RefreshRequestDto dto) => Ok(await auth.RefreshAsync(dto));
     [HttpPost("logout")] public async Task<IActionResult> Logout(RefreshRequestDto dto) { await auth.LogoutAsync(dto); return NoContent(); }
     [HttpGet("me"), Authorize] public async Task<IActionResult> Me() => Ok(await auth.MeAsync());
+    [HttpPut("me/preferences"), Authorize] public async Task<IActionResult> UpdatePreferences(UpdatePreferencesDto dto) => Ok(await auth.UpdateMyPreferencesAsync(dto));
+    [HttpPost("change-password"), Authorize] public async Task<IActionResult> ChangePassword(ChangePasswordDto dto) { await auth.ChangePasswordAsync(dto); return NoContent(); }
+    [HttpPost("forgot-password"), AllowAnonymous] public async Task<IActionResult> ForgotPassword(ForgotPasswordDto dto, CancellationToken ct) => Ok(await auth.ForgotPasswordAsync(dto, ct));
+    [HttpPost("reset-password"), AllowAnonymous] public async Task<IActionResult> ResetPassword(ResetPasswordDto dto) { await auth.ResetPasswordAsync(dto); return NoContent(); }
 }
 
 [ApiController, Authorize, Route("api/v1/users")]
@@ -264,6 +463,15 @@ public class UsersController(AuthService auth) : ControllerBase
 
     [HttpPost, Authorize(Roles = $"{Roles.SuperAdmin},{Roles.Director}")]
     public async Task<IActionResult> Create(CreateUserDto dto) => Ok(await auth.CreateUserAsync(dto));
+
+    [HttpPut("{id:guid}"), Authorize(Roles = $"{Roles.SuperAdmin},{Roles.Director}")]
+    public async Task<IActionResult> Update(Guid id, UpdateUserDto dto) => Ok(await auth.UpdateUserAsync(id, dto));
+
+    [HttpPost("{id:guid}/reset-password"), Authorize(Roles = $"{Roles.SuperAdmin},{Roles.Director}")]
+    public async Task<IActionResult> AdminResetPassword(Guid id, AdminResetPasswordDto dto) => Ok(await auth.AdminResetPasswordAsync(id, dto));
+
+    [HttpGet("reset-codes"), Authorize(Roles = $"{Roles.SuperAdmin},{Roles.Director}")]
+    public async Task<IActionResult> PendingResetCodes() => Ok(await auth.ListPendingResetCodesAsync());
 
     [HttpPatch("{id:guid}/active"), Authorize(Roles = $"{Roles.SuperAdmin},{Roles.Director}")]
     public async Task<IActionResult> ToggleActive(Guid id, ToggleActiveDto dto) { await auth.ToggleActiveAsync(id, dto.IsActive); return NoContent(); }

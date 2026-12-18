@@ -265,11 +265,16 @@ public class InstallmentReminderJob(
 
                 if (inst.LastRemindedDateUtc == today) continue; // At most once per day per installment.
 
+                var notifCfg = await db.TenantNotificationSettings.FirstOrDefaultAsync();
                 var rem = inst.Amount - inst.PaidAmount;
                 var sName = sNames.GetValueOrDefault(row.StudentId, "Öğrenci");
-                var (title, body) = isOverdue
-                    ? ("Geciken taksit hatırlatması", $"{sName} ({row.CourseLabel}) {inst.InstallmentNo}. taksiti ({rem:N2} TL) gecikmiştir. Vade: {dueDate:dd.MM.yyyy}.")
-                    : ("Yaklaşan taksit hatırlatması", $"{sName} ({row.CourseLabel}) {inst.InstallmentNo}. taksitinin ({rem:N2} TL) vadesi yaklaşıyor: {dueDate:dd.MM.yyyy}.");
+                var title = isOverdue ? "Geciken taksit hatırlatması" : "Yaklaşan taksit hatırlatması";
+                var tpl = notifCfg?.TemplatePayment;
+                var body = !string.IsNullOrWhiteSpace(tpl)
+                    ? tpl.Replace("{OgrenciAdi}", sName).Replace("{Tarih}", dueDate.ToString("dd.MM.yyyy")).Replace("{Sinif}", row.CourseLabel).Replace("{Tutar}", rem.ToString("N2"))
+                    : (isOverdue
+                        ? $"{sName} ({row.CourseLabel}) {inst.InstallmentNo}. taksiti ({rem:N2} TL) gecikmiştir. Vade: {dueDate:dd.MM.yyyy}."
+                        : $"{sName} ({row.CourseLabel}) {inst.InstallmentNo}. taksitinin ({rem:N2} TL) vadesi yaklaşıyor: {dueDate:dd.MM.yyyy}.");
 
                 foreach (var p in links.Where(l => l.StudentUserId == row.StudentId))
                 {

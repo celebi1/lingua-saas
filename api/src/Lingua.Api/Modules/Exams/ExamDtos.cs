@@ -4,6 +4,24 @@ namespace Lingua.Api.Modules.Exams;
 
 public record CreateExamDto([Required, MaxLength(200)] string Title, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt);
 
+public enum VocabQuestionType { TargetToTr, TrToTarget, Cloze }
+
+public record GenerateExamFromVocabDto(
+    [Required] Guid ClassId,
+    [MaxLength(200)] string? Title,
+    string SourceType, // Global | TenantSet | Mixed
+    Guid? WordSetId,
+    Academic.TargetLang Language,
+    [Required, MaxLength(10)] string Level,
+    int? UnitNo,
+    [Range(1, 50)] int QuestionCount = 10,
+    VocabQuestionType QuestionType = VocabQuestionType.TargetToTr,
+    [Range(2, 5)] int OptionCount = 4,
+    [Range(0.5, 100)] decimal PointsPerQuestion = 1,
+    bool Publish = false,
+    DateTimeOffset? StartsAt = null,
+    DateTimeOffset? EndsAt = null);
+
 /// <summary>multipart/form-data. Text mode: OptionTexts (2-5). Photo mode: Image + OptionCount (2-5).</summary>
 public class CreateQuestionForm
 {

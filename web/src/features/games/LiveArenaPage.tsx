@@ -29,9 +29,11 @@ import {
   type ArenaQuestionEndedPayload,
   type ArenaQuestionPayload,
   type ArenaSessionDto,
+  type ArenaSourceType,
   type ClassDto,
   type JoinArenaResult,
   type TargetLang,
+  type WordSetDto,
 } from '../../api/types';
 import { useAuthStore } from '../../store/authStore';
 import { DirectionalText } from '../../components/DirectionalText';
@@ -251,6 +253,9 @@ function ArenaHostView() {
   const [unitNo, setUnitNo] = useState(1);
   const [questionCount, setQuestionCount] = useState(10);
   const [secondsPerQuestion, setSecondsPerQuestion] = useState(15);
+  const [sourceType, setSourceType] = useState<ArenaSourceType>('Global');
+  const [wordSetId, setWordSetId] = useState('');
+  const [wordSets, setWordSets] = useState<WordSetDto[]>([]);
 
   // Stage appearance
   const [darkStage, setDarkStage] = useState(true);
@@ -296,6 +301,16 @@ function ArenaHostView() {
       .catch((err) => setError(getErrorMessage(err)))
       .finally(() => setLoadingClasses(false));
   }, []);
+
+  useEffect(() => {
+    api
+      .get<WordSetDto[]>(`/games/word-sets?language=${language}`)
+      .then((res) => {
+        setWordSets(res.data);
+        setWordSetId((prev) => (res.data.some((ws) => ws.id === prev) ? prev : ''));
+      })
+      .catch(() => setWordSets([]));
+  }, [language]);
 
   const stopConnection = useCallback(async () => {
     const conn = connRef.current;
@@ -373,6 +388,8 @@ function ArenaHostView() {
         unitNo: Number(unitNo),
         questionCount: Number(questionCount),
         secondsPerQuestion: Number(secondsPerQuestion),
+        sourceType,
+        wordSetId: sourceType === 'Global' ? null : (wordSetId || null),
       });
       const created = res.data;
       setSession(created);
@@ -574,6 +591,43 @@ function ArenaHostView() {
                   required
                 />
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className={labelClass}>Soru Kaynağı</label>
+                <select
+                  className={inputClass}
+                  value={sourceType}
+                  onChange={(e) => setSourceType(e.target.value as ArenaSourceType)}
+                >
+                  <option value="Global">Global Havuz</option>
+                  <option value="TenantSet">Kurum Kelime Seti</option>
+                  <option value="Mixed">Karma (Global + Kurum)</option>
+                </select>
+              </div>
+              {(sourceType === 'TenantSet' || sourceType === 'Mixed') && (
+                <div>
+                  <label className={labelClass}>
+                    Kelime Seti {sourceType === 'TenantSet' ? '(gerekli)' : '(opsiyonel)'}
+                  </label>
+                  <select
+                    className={inputClass}
+                    required={sourceType === 'TenantSet'}
+                    value={wordSetId}
+                    onChange={(e) => setWordSetId(e.target.value)}
+                  >
+                    <option value="">
+                      {wordSets.length === 0 ? 'Bu dilde set bulunamadı' : 'Set seçiniz...'}
+                    </option>
+                    {wordSets.map((ws) => (
+                      <option key={ws.id} value={ws.id}>
+                        {ws.name} ({ws.level} • Ü{ws.unitNo} • {ws.wordCount} kelime)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

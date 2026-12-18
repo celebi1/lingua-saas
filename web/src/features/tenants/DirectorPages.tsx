@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart3, FileDown, Link2, Plus, School, UserPlus, Users } from 'lucide-react';
+import { BarChart3, Check, Copy, FileDown, KeyRound, Link2, Pencil, Plus, RefreshCw, School, UserPlus, Users } from 'lucide-react';
 import { api, downloadAuthenticatedFile, getErrorMessage } from '../../api/client';
 import {
   ROLE_LABELS,
@@ -8,9 +8,10 @@ import {
   type ClassDto,
   type ClassExamReportDto,
   type ClassStudentDto,
-  type LanguageDto,
-  type LevelDto,
+  type PendingResetCodeDto,
   type Role,
+  type TenantLanguageDto,
+  type TenantLevelDto,
   type UserDto,
 } from '../../api/types';
 import {
@@ -22,6 +23,7 @@ import {
   Modal,
   PageHeader,
   Spinner,
+  formatDateTime,
   inputClass,
   labelClass,
 } from '../../components/Ui';
@@ -156,8 +158,41 @@ export function DirectorDashboard() {
   );
 }
 
+function isAnonymizedUser(u: UserDto): boolean {
+  const email = u.email.toLowerCase();
+  const name = u.fullName.toLowerCase();
+  return (
+    email.endsWith('@anonymized.local') ||
+    email.endsWith('@deleted.local') ||
+    email.startsWith('anon-') ||
+    email.startsWith('anonymized-') ||
+    name.includes('anonim') ||
+    name.includes('silinmiş')
+  );
+}
+
+function generateTempPassword(length = 10): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const special = '!@#$%';
+  const all = upper + lower + digits + special;
+  const chars = [
+    upper[Math.floor(Math.random() * upper.length)],
+    lower[Math.floor(Math.random() * lower.length)],
+    digits[Math.floor(Math.random() * digits.length)],
+    special[Math.floor(Math.random() * special.length)],
+  ];
+  while (chars.length < length) {
+    chars.push(all[Math.floor(Math.random() * all.length)]);
+  }
+  return chars.sort(() => Math.random() - 0.5).join('');
+}
+
 export function UsersPage() {
   const [users, setUsers] = useState<UserDto[]>([]);
+  const [resetCodes, setResetCodes] = useState<PendingResetCodeDto[]>([]);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [roleFilter, setRoleFilter] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -172,18 +207,59 @@ export function UsersPage() {
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [role, setRole] = useState<Role>('Student');
+  const [smsOptIn, setSmsOptIn] = useState(false);
+  const [emailOptIn, setEmailOptIn] = useState(true);
+  const [pushOptIn, setPushOptIn] = useState(true);
+
+  // Edit user modal
+  const [editingUser, setEditingUser] = useState<UserDto | null>(null);
+  const [editFullName, setEditFullName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editRole, setEditRole] = useState<Role>('Student');
+  const [editIsActive, setEditIsActive] = useState(true);
+  const [editSmsOptIn, setEditSmsOptIn] = useState(false);
+  const [editEmailOptIn, setEditEmailOptIn] = useState(true);
+  const [editPushOptIn, setEditPushOptIn] = useState(true);
+
+  // Reset password modal
+  const [resetTarget, setResetTarget] = useState<UserDto | null>(null);
+  const [resetManualPwd, setResetManualPwd] = useState('');
+  const [generatedTempPwd, setGeneratedTempPwd] = useState<string | null>(null);
 
   const [parentUserId, setParentUserId] = useState('');
   const [studentUserId, setStudentUserId] = useState('');
   const [linkMsg, setLinkMsg] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
+  async function copyText(text: string, key: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  async function loadResetCodes() {
+    try {
+      const res = await api.get<PendingResetCodeDto[]>('/users/reset-codes');
+      setResetCodes(res.data);
+    } catch {
+      setResetCodes([]);
+    }
+  }
+
   async function load() {
     setLoading(true);
     setError(null);
     try {
       const qs = roleFilter ? `?role=${roleFilter}` : '';
-      const res = await api.get<UserDto[]>(`/users${qs}`);
+      const [res] = await Promise.all([
+        api.get<UserDto[]>(`/users${qs}`),
+        loadResetCodes(),
+      ]);
       setUsers(res.data);
     } catch (err) {
       setError(getErrorMessage(err));
@@ -201,18 +277,26 @@ export function UsersPage() {
     setSaving(true);
     setFormError(null);
     try {
+      const trimmedPhone = phone.trim() || undefined;
       await api.post('/users', {
         fullName,
         email,
         password,
-        phone: phone.trim() || undefined,
+        phone: trimmedPhone,
+        phoneNumber: trimmedPhone,
         role,
+        smsOptIn,
+        emailOptIn,
+        pushOptIn,
       });
       setCreateOpen(false);
       setFullName('');
       setEmail('');
       setPassword('');
       setPhone('');
+      setSmsOptIn(false);
+      setEmailOptIn(true);
+      setPushOptIn(true);
       await load();
     } catch (err) {
       setFormError(getErrorMessage(err));
@@ -239,6 +323,76 @@ export function UsersPage() {
       setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, isActive: !u.isActive } : x)));
     } catch (err) {
       setError(getErrorMessage(err));
+    }
+  }
+
+  function openEditModal(u: UserDto) {
+    setFormError(null);
+    setEditingUser(u);
+    setEditFullName(u.fullName);
+    setEditEmail(u.email);
+    setEditPhone(u.phoneNumber ?? u.phone ?? '');
+    setEditRole(u.role);
+    setEditIsActive(u.isActive);
+    setEditSmsOptIn(Boolean(u.smsOptIn));
+    setEditEmailOptIn(u.emailOptIn ?? true);
+    setEditPushOptIn(u.pushOptIn ?? true);
+  }
+
+  async function handleEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingUser) return;
+    setSaving(true);
+    setFormError(null);
+    try {
+      const trimmedPhone = editPhone.trim() || null;
+      const res = await api.put<UserDto>(`/users/${editingUser.id}`, {
+        fullName: editFullName.trim(),
+        email: editEmail.trim(),
+        phone: trimmedPhone,
+        phoneNumber: trimmedPhone,
+        role: editRole,
+        isActive: editIsActive,
+        smsOptIn: editSmsOptIn,
+        emailOptIn: editEmailOptIn,
+        pushOptIn: editPushOptIn,
+      });
+      setUsers((prev) => prev.map((x) => (x.id === editingUser.id ? res.data : x)));
+      setEditingUser(null);
+    } catch (err) {
+      setFormError(getErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function openResetModal(u: UserDto) {
+    setFormError(null);
+    setResetTarget(u);
+    setResetManualPwd('');
+    setGeneratedTempPwd(null);
+  }
+
+  async function handleResetPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (!resetTarget) return;
+    if (resetManualPwd.trim() && resetManualPwd.trim().length < 6) {
+      setFormError('Şifre en az 6 karakter olmalıdır.');
+      return;
+    }
+    setSaving(true);
+    setFormError(null);
+    try {
+      const res = await api.post<{ temporaryPassword: string }>(
+        `/users/${resetTarget.id}/reset-password`,
+        { newPassword: resetManualPwd.trim() || null },
+      );
+      setGeneratedTempPwd(res.data.temporaryPassword);
+      void loadResetCodes();
+    } catch (err) {
+      setFormError(getErrorMessage(err));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -279,6 +433,61 @@ export function UsersPage() {
         }
       />
 
+      {resetCodes.length > 0 && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-amber-700" />
+              <h3 className="text-sm font-semibold">
+                Aktif Şifre Sıfırlama Kodları ({resetCodes.length})
+              </h3>
+            </div>
+            <span className="text-[11px] text-amber-800">
+              E-posta gönderimi kapalıyken kodu ilgili kullanıcıyla paylaşabilirsiniz.
+            </span>
+          </div>
+          <div className="space-y-2">
+            {resetCodes.map((rc) => {
+              const key = `rc-${rc.userId}-${rc.code}`;
+              return (
+                <div
+                  key={key}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-white/80 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <span className="font-semibold text-slate-900">{rc.fullName}</span>
+                    <span className="ml-2 text-slate-500">{rc.email}</span>
+                    <span className="ml-2 text-[11px] text-amber-800">
+                      Son geçerlilik: {formatDateTime(rc.expiresAtUtc)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-md bg-amber-100 px-2.5 py-1 font-mono text-sm font-bold tracking-widest text-amber-950">
+                      {rc.code}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void copyText(rc.code, key)}
+                    >
+                      {copiedKey === key ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" /> Kopyalandı
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" /> Kopyala
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="mb-4 flex flex-wrap gap-2">
         {['', 'Teacher', 'Student', 'Parent'].map((r) => (
           <button
@@ -311,6 +520,7 @@ export function UsersPage() {
                   <th className="px-4 py-3">Ad Soyad</th>
                   <th className="px-4 py-3">E-posta</th>
                   <th className="px-4 py-3">Telefon</th>
+                  <th className="px-4 py-3">SMS</th>
                   <th className="px-4 py-3">Rol</th>
                   <th className="px-4 py-3">Durum</th>
                   <th className="px-4 py-3 text-right">İşlem</th>
@@ -321,7 +531,16 @@ export function UsersPage() {
                   <tr key={u.id}>
                     <td className="px-4 py-3 font-medium text-slate-900">{u.fullName}</td>
                     <td className="px-4 py-3 text-slate-600">{u.email}</td>
-                    <td className="px-4 py-3 text-slate-500">{u.phone ?? '—'}</td>
+                    <td className="px-4 py-3 text-slate-500">{u.phoneNumber ?? u.phone ?? '—'}</td>
+                    <td className="px-4 py-3">
+                      {u.role === 'Student' || u.role === 'Parent' ? (
+                        <Badge tone={u.smsOptIn ? 'emerald' : 'slate'}>
+                          {u.smsOptIn ? 'Açık' : 'Kapalı'}
+                        </Badge>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3"><Badge tone="indigo">{ROLE_LABELS[u.role]}</Badge></td>
                     <td className="px-4 py-3">
                       <Badge tone={u.isActive ? 'emerald' : 'rose'}>
@@ -329,7 +548,7 @@ export function UsersPage() {
                       </Badge>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                         {u.role === 'Student' && (
                           <Button
                             size="sm"
@@ -339,6 +558,26 @@ export function UsersPage() {
                           >
                             <FileDown className="h-3.5 w-3.5" /> PDF Karne
                           </Button>
+                        )}
+                        {!isAnonymizedUser(u) && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => openEditModal(u)}
+                              title="Düzenle"
+                            >
+                              <Pencil className="h-3.5 w-3.5" /> Düzenle
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => openResetModal(u)}
+                              title="Şifre Sıfırla"
+                            >
+                              <KeyRound className="h-3.5 w-3.5" /> Şifre Sıfırla
+                            </Button>
+                          </>
                         )}
                         {u.role !== 'Director' && (
                           <Button size="sm" variant="secondary" onClick={() => void toggleActive(u)}>
@@ -380,7 +619,37 @@ export function UsersPage() {
           </div>
           <div>
             <label className={labelClass}>Telefon (isteğe bağlı)</label>
-            <input className={inputClass} value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <input type="tel" className={inputClass} placeholder="05XX XXX XX XX" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          </div>
+          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+            <p className="text-xs font-medium text-slate-700">Bildirim İzinleri</p>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                checked={smsOptIn}
+                onChange={(e) => setSmsOptIn(e.target.checked)}
+              />
+              SMS İzni
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                checked={emailOptIn}
+                onChange={(e) => setEmailOptIn(e.target.checked)}
+              />
+              E-posta İzni
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                checked={pushOptIn}
+                onChange={(e) => setPushOptIn(e.target.checked)}
+              />
+              Push Bildirim İzni
+            </label>
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>İptal</Button>
@@ -417,14 +686,189 @@ export function UsersPage() {
           </div>
         </form>
       </Modal>
+
+      <Modal
+        open={Boolean(editingUser)}
+        onClose={() => setEditingUser(null)}
+        title="Kullanıcı Düzenle"
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleEdit} className="space-y-3">
+          {formError && <Alert>{formError}</Alert>}
+          <div>
+            <label className={labelClass}>Ad Soyad</label>
+            <input
+              className={inputClass}
+              required
+              value={editFullName}
+              onChange={(e) => setEditFullName(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>E-posta</label>
+            <input
+              type="email"
+              className={inputClass}
+              required
+              value={editEmail}
+              onChange={(e) => setEditEmail(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>Telefon (isteğe bağlı)</label>
+            <input
+              className={inputClass}
+              value={editPhone}
+              onChange={(e) => setEditPhone(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>Rol</label>
+            <select
+              className={inputClass}
+              value={editRole}
+              disabled={editingUser?.role === 'Director'}
+              onChange={(e) => setEditRole(e.target.value as Role)}
+            >
+              {editingUser?.role === 'Director' && <option value="Director">Kurum Müdürü</option>}
+              <option value="Teacher">Öğretmen</option>
+              <option value="Student">Öğrenci</option>
+              <option value="Parent">Veli</option>
+            </select>
+          </div>
+          <label className="flex items-center gap-2 pt-1 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              checked={editIsActive}
+              disabled={editingUser?.role === 'Director'}
+              onChange={(e) => setEditIsActive(e.target.checked)}
+            />
+            Hesap aktif
+          </label>
+          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+            <p className="text-xs font-medium text-slate-700">Bildirim İzinleri</p>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                checked={editSmsOptIn}
+                onChange={(e) => setEditSmsOptIn(e.target.checked)}
+              />
+              SMS İzni
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                checked={editEmailOptIn}
+                onChange={(e) => setEditEmailOptIn(e.target.checked)}
+              />
+              E-posta İzni
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                checked={editPushOptIn}
+                onChange={(e) => setEditPushOptIn(e.target.checked)}
+              />
+              Push Bildirim İzni
+            </label>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setEditingUser(null)}>
+              İptal
+            </Button>
+            <Button type="submit" loading={saving}>
+              Kaydet
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(resetTarget)}
+        onClose={() => setResetTarget(null)}
+        title={`Şifre Sıfırla — ${resetTarget?.fullName ?? ''}`}
+        maxWidth="max-w-md"
+      >
+        {generatedTempPwd ? (
+          <div className="space-y-4">
+            <Alert tone="emerald">
+              Şifre sıfırlandı. Bu geçici şifre yalnızca bir kez gösterilir; lütfen kullanıcıyla güvenli şekilde paylaşın.
+            </Alert>
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+              <span className="font-mono text-lg font-bold tracking-wider text-slate-900 select-all">
+                {generatedTempPwd}
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void copyText(generatedTempPwd, 'temp-pwd')}
+              >
+                {copiedKey === 'temp-pwd' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" /> Kopyalandı
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" /> Kopyala
+                  </>
+                )}
+              </Button>
+            </div>
+            <div className="flex justify-end">
+              <Button onClick={() => setResetTarget(null)}>Kapat</Button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleResetPassword} className="space-y-3.5">
+            {formError && <Alert>{formError}</Alert>}
+            <p className="text-xs text-slate-500">
+              <span className="font-medium text-slate-700">{resetTarget?.email}</span> için manuel bir şifre girebilir veya boş bırakarak sunucunun rastgele 10 karakterli geçici şifre üretmesini sağlayabilirsiniz.
+            </p>
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <label className="text-xs font-medium text-slate-700">
+                  Yeni Şifre (isteğe bağlı)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setResetManualPwd(generateTempPassword(10))}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-700 hover:underline"
+                >
+                  <RefreshCw className="h-3 w-3" /> Rastgele Şifre Üret
+                </button>
+              </div>
+              <input
+                type="text"
+                className={`${inputClass} font-mono`}
+                placeholder="Boş bırakırsanız otomatik üretilir"
+                value={resetManualPwd}
+                onChange={(e) => setResetManualPwd(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setResetTarget(null)}>
+                İptal
+              </Button>
+              <Button type="submit" loading={saving}>
+                Şifreyi Sıfırla
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }
 
 export function ClassesPage() {
   const [classes, setClasses] = useState<ClassDto[]>([]);
-  const [languages, setLanguages] = useState<LanguageDto[]>([]);
-  const [levels, setLevels] = useState<LevelDto[]>([]);
+  const [languages, setLanguages] = useState<TenantLanguageDto[]>([]);
+  const [levels, setLevels] = useState<TenantLevelDto[]>([]);
+  const [levelsLoading, setLevelsLoading] = useState(false);
   const [teachers, setTeachers] = useState<UserDto[]>([]);
   const [allStudents, setAllStudents] = useState<UserDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -434,7 +878,8 @@ export function ClassesPage() {
   const [enrolled, setEnrolled] = useState<ClassStudentDto[]>([]);
   const [addStudentId, setAddStudentId] = useState('');
 
-  const [createOpen, setCreateOpen] = useState(false);
+  const [classModalOpen, setClassModalOpen] = useState(false);
+  const [editingClass, setEditingClass] = useState<ClassDto | null>(null);
   const [name, setName] = useState('');
   const [languageId, setLanguageId] = useState('');
   const [levelId, setLevelId] = useState('');
@@ -447,7 +892,7 @@ export function ClassesPage() {
     try {
       const [cRes, lRes, tRes, sRes] = await Promise.all([
         api.get<ClassDto[]>('/classes'),
-        api.get<LanguageDto[]>('/curriculum/languages'),
+        api.get<TenantLanguageDto[]>('/settings/languages?activeOnly=true'),
         api.get<UserDto[]>('/users?role=Teacher'),
         api.get<UserDto[]>('/users?role=Student'),
       ]);
@@ -469,12 +914,46 @@ export function ClassesPage() {
   useEffect(() => {
     if (!languageId) {
       setLevels([]);
+      setLevelsLoading(false);
       return;
     }
-    api.get<LevelDto[]>(`/curriculum/languages/${languageId}/levels`)
-      .then((r) => setLevels(r.data))
-      .catch(() => setLevels([]));
+    let active = true;
+    setLevelsLoading(true);
+    api
+      .get<TenantLevelDto[]>(`/settings/languages/${languageId}/levels?activeOnly=true`)
+      .then((r) => {
+        if (active) setLevels(r.data);
+      })
+      .catch(() => {
+        if (active) setLevels([]);
+      })
+      .finally(() => {
+        if (active) setLevelsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [languageId]);
+
+  function openCreateClass() {
+    setEditingClass(null);
+    setName('');
+    setLanguageId('');
+    setLevelId('');
+    setTeacherId('');
+    setFormError(null);
+    setClassModalOpen(true);
+  }
+
+  function openEditClass(cls: ClassDto) {
+    setEditingClass(cls);
+    setName(cls.name);
+    setLanguageId(cls.languageId);
+    setLevelId(cls.levelId ?? '');
+    setTeacherId(cls.teacherId ?? '');
+    setFormError(null);
+    setClassModalOpen(true);
+  }
 
   async function loadEnrolled(cls: ClassDto) {
     setSelectedClass(cls);
@@ -488,18 +967,24 @@ export function ClassesPage() {
     }
   }
 
-  async function handleCreateClass(e: React.FormEvent) {
+  async function handleSaveClass(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setFormError(null);
+    const payload = {
+      name: name.trim(),
+      languageId,
+      levelId: levelId || null,
+      teacherId: teacherId || null,
+    };
     try {
-      await api.post('/classes', {
-        name,
-        languageId,
-        levelId: levelId || null,
-        teacherId: teacherId || null,
-      });
-      setCreateOpen(false);
+      if (editingClass) {
+        await api.put<ClassDto>(`/classes/${editingClass.id}`, payload);
+      } else {
+        await api.post('/classes', payload);
+      }
+      setClassModalOpen(false);
+      setEditingClass(null);
       setName('');
       setLanguageId('');
       setLevelId('');
@@ -538,7 +1023,7 @@ export function ClassesPage() {
         title="Sınıflar"
         subtitle="Sınıf oluşturun, öğretmen atayın ve öğrenci kaydedin"
         actions={
-          <Button onClick={() => { setFormError(null); setCreateOpen(true); }}>
+          <Button onClick={openCreateClass}>
             <Plus className="h-4 w-4" /> Yeni Sınıf
           </Button>
         }
@@ -566,9 +1051,12 @@ export function ClassesPage() {
                     Öğretmen: {teacher?.fullName ?? '—'}
                   </p>
                 </div>
-                <div className="mt-4">
-                  <Button size="sm" variant="secondary" className="w-full" onClick={() => void loadEnrolled(c)}>
+                <div className="mt-4 flex items-center gap-2">
+                  <Button size="sm" variant="secondary" className="flex-1" onClick={() => void loadEnrolled(c)}>
                     <Users className="h-3.5 w-3.5" /> Öğrencileri Yönet
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => openEditClass(c)}>
+                    <Pencil className="h-3.5 w-3.5" /> Düzenle
                   </Button>
                 </div>
               </Card>
@@ -577,8 +1065,12 @@ export function ClassesPage() {
         </div>
       )}
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Yeni Sınıf Oluştur">
-        <form onSubmit={handleCreateClass} className="space-y-3">
+      <Modal
+        open={classModalOpen}
+        onClose={() => setClassModalOpen(false)}
+        title={editingClass ? 'Sınıf Düzenle' : 'Yeni Sınıf Oluştur'}
+      >
+        <form onSubmit={handleSaveClass} className="space-y-3">
           {formError && <Alert>{formError}</Alert>}
           <div>
             <label className={labelClass}>Sınıf Adı</label>
@@ -595,10 +1087,19 @@ export function ClassesPage() {
           </div>
           <div>
             <label className={labelClass}>Seviye (isteğe bağlı)</label>
-            <select className={inputClass} value={levelId} onChange={(e) => setLevelId(e.target.value)}>
-              <option value="">Seçin...</option>
+            <select
+              className={inputClass}
+              disabled={!languageId || levelsLoading}
+              value={levelId}
+              onChange={(e) => setLevelId(e.target.value)}
+            >
+              <option value="">
+                {!languageId ? 'Önce dil seçin' : levelsLoading ? 'Yükleniyor...' : 'Seçin...'}
+              </option>
               {levels.map((lv) => (
-                <option key={lv.id} value={lv.id}>{lv.name}</option>
+                <option key={lv.id} value={lv.id}>
+                  {lv.code && lv.code !== lv.name ? `${lv.code} — ${lv.name}` : lv.name}
+                </option>
               ))}
             </select>
           </div>
@@ -612,8 +1113,8 @@ export function ClassesPage() {
             </select>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" onClick={() => setCreateOpen(false)}>İptal</Button>
-            <Button type="submit" loading={saving}>Oluştur</Button>
+            <Button variant="secondary" onClick={() => setClassModalOpen(false)}>İptal</Button>
+            <Button type="submit" loading={saving}>{editingClass ? 'Kaydet' : 'Oluştur'}</Button>
           </div>
         </form>
       </Modal>

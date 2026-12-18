@@ -25,6 +25,25 @@ public class ClassService(AppDbContext db, ITenantContext tenant)
         return ToDto(e);
     }
 
+    public async Task<ClassDto> UpdateAsync(Guid classId, CreateClassDto dto)
+    {
+        var e = await db.Classes.FirstOrDefaultAsync(c => c.Id == classId) ?? throw AppException.NotFound("Sınıf");
+        if (!tenant.IsInRole(Roles.Director) && e.TeacherId != tenant.UserId) throw AppException.Forbidden();
+        var teacherId = tenant.IsInRole(Roles.Director) && dto.TeacherId is { } tid ? tid : e.TeacherId;
+        if (!await db.Users.AnyAsync(u => u.Id == teacherId && u.Role == Roles.Teacher && u.TenantId == tenant.TenantId))
+            throw AppException.BadRequest("Geçerli bir öğretmen seçilmedi.");
+        if (!await db.Languages.AnyAsync(l => l.Id == dto.LanguageId)) throw AppException.NotFound("Dil");
+        if (dto.LevelId is { } lv && !await db.Levels.AnyAsync(l => l.Id == lv && l.LanguageId == dto.LanguageId))
+            throw AppException.BadRequest("Seviye bu dile ait değil.");
+
+        e.Name = dto.Name.Trim();
+        e.LanguageId = dto.LanguageId;
+        e.LevelId = dto.LevelId;
+        e.TeacherId = teacherId;
+        await db.SaveChangesAsync();
+        return ToDto(e);
+    }
+
     public async Task AddStudentAsync(Guid classId, Guid studentId)
     {
         var cls = await db.Classes.FirstOrDefaultAsync(c => c.Id == classId) ?? throw AppException.NotFound("Sınıf");

@@ -12,6 +12,7 @@ using Lingua.Api.Modules.Crm;
 using Lingua.Api.Modules.Finance;
 using Lingua.Api.Modules.Reports;
 using Lingua.Api.Modules.Scheduling;
+using Lingua.Api.Modules.Settings;
 using Lingua.Api.Modules.Tenants;
 using Microsoft.EntityFrameworkCore;
 
@@ -22,6 +23,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<User> Users => Set<User>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<PasswordResetCode> PasswordResetCodes => Set<PasswordResetCode>();
     public DbSet<ParentStudent> ParentStudents => Set<ParentStudent>();
 
     public DbSet<AttendanceSession> AttendanceSessions => Set<AttendanceSession>();
@@ -43,6 +45,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
     public DbSet<ExamAttempt> ExamAttempts => Set<ExamAttempt>();
     public DbSet<ExamAnswer> ExamAnswers => Set<ExamAnswer>();
 
+    public DbSet<WordSet> WordSets => Set<WordSet>();
     public DbSet<VocabularyItem> VocabularyItems => Set<VocabularyItem>();
     public DbSet<GrammarItem> GrammarItems => Set<GrammarItem>();
     public DbSet<ClassGameAssignment> ClassGameAssignments => Set<ClassGameAssignment>();
@@ -68,6 +71,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
     public DbSet<ClassroomRoom> ClassroomRooms => Set<ClassroomRoom>();
     public DbSet<ScheduleSlot> ScheduleSlots => Set<ScheduleSlot>();
     public DbSet<MakeupLesson> MakeupLessons => Set<MakeupLesson>();
+    public DbSet<TenantNotificationSettings> TenantNotificationSettings => Set<TenantNotificationSettings>();
+    public DbSet<SmsLog> SmsLogs => Set<SmsLog>();
 
     public DbSet<PlacementTest> PlacementTests => Set<PlacementTest>();
     public DbSet<PlacementQuestion> PlacementQuestions => Set<PlacementQuestion>();
@@ -91,6 +96,20 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
             e.Property(x => x.PrimaryColorHex).HasMaxLength(7);
             e.Property(x => x.PlanName).HasMaxLength(60);
             e.Property(x => x.SmsQuotaResetMonth).HasMaxLength(7);
+        });
+
+        // ---- Settings ----
+        b.Entity<TenantNotificationSettings>(e =>
+        {
+            e.HasIndex(x => x.TenantId).IsUnique();
+            e.Property(x => x.SmsProvider).HasConversion<string>().HasMaxLength(20);
+        });
+        b.Entity<SmsLog>(e =>
+        {
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.PhoneNumber).HasMaxLength(40);
+            e.Property(x => x.EventType).HasMaxLength(40);
+            e.HasIndex(x => new { x.TenantId, x.CreatedAtUtc });
         });
 
         // ---- Compliance ----
@@ -193,6 +212,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
         b.Entity<RefreshToken>(e =>
         {
             e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<PasswordResetCode>(e =>
+        {
+            e.Property(x => x.CodeHash).HasMaxLength(128);
+            e.Property(x => x.PlainCodeForDirector).HasMaxLength(10);
+            e.HasIndex(x => new { x.UserId, x.CodeHash });
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
@@ -325,6 +351,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
         });
 
         // ---- Games ----
+        b.Entity<WordSet>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(150);
+            e.Property(x => x.Language).HasConversion<string>().HasMaxLength(2);
+            e.Property(x => x.Level).HasMaxLength(10);
+            e.HasIndex(x => new { x.TenantId, x.Language });
+            e.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.WordSetId).OnDelete(DeleteBehavior.SetNull);
+        });
         // TenantId NULL = Global Pool (SuperAdmin-managed, visible to all tenants).
         b.Entity<VocabularyItem>(e =>
         {
@@ -332,6 +366,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
             e.Property(x => x.Level).HasMaxLength(10);
             e.HasIndex(x => new { x.Language, x.Level, x.UnitNo });
             e.HasIndex(x => x.TenantId);
+            e.HasIndex(x => x.WordSetId);
             e.HasQueryFilter(x => x.TenantId == null || tenant.IsSuperAdmin || x.TenantId == tenant.TenantId);
         });
         b.Entity<GrammarItem>(e =>
@@ -386,6 +421,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
             e.Property(x => x.Language).HasConversion<string>().HasMaxLength(2);
             e.Property(x => x.Level).HasMaxLength(10);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.SourceType).HasConversion<string>().HasMaxLength(16);
             e.HasIndex(x => x.JoinPin).IsUnique().HasFilter("\"Status\" <> 'Finished'");
             e.HasOne<SchoolClass>().WithMany().HasForeignKey(x => x.ClassId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.HostTeacherId).OnDelete(DeleteBehavior.Restrict);

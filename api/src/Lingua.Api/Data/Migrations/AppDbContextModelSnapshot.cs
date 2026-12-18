@@ -171,9 +171,15 @@ namespace Lingua.Api.Data.Migrations
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
 
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid");
@@ -282,8 +288,15 @@ namespace Lingua.Api.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
 
                     b.Property<Guid>("LanguageId")
                         .HasColumnType("uuid");
@@ -475,6 +488,46 @@ namespace Lingua.Api.Data.Migrations
                     b.ToTable("ParentStudents");
                 });
 
+            modelBuilder.Entity("Lingua.Api.Modules.Auth.PasswordResetCode", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("EmailSent")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PlainCodeForDirector")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("UsedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "CodeHash");
+
+                    b.ToTable("PasswordResetCodes");
+                });
+
             modelBuilder.Entity("Lingua.Api.Modules.Auth.RefreshToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -526,6 +579,9 @@ namespace Lingua.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<bool>("EmailOptIn")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("FullName")
                         .IsRequired()
                         .HasColumnType("text");
@@ -547,9 +603,18 @@ namespace Lingua.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<bool>("PushOptIn")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Role")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<DateTime?>("SmsConsentUpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("SmsOptIn")
+                        .HasColumnType("boolean");
 
                     b.Property<Guid?>("TenantId")
                         .HasColumnType("uuid");
@@ -1818,6 +1883,11 @@ namespace Lingua.Api.Data.Migrations
                     b.Property<int>("SecondsPerQuestion")
                         .HasColumnType("integer");
 
+                    b.Property<string>("SourceType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
                     b.Property<DateTime?>("StartedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -1835,6 +1905,9 @@ namespace Lingua.Api.Data.Migrations
 
                     b.Property<int>("UnitNo")
                         .HasColumnType("integer");
+
+                    b.Property<Guid?>("WordSetId")
+                        .HasColumnType("uuid");
 
                     b.HasKey("Id");
 
@@ -1990,13 +2063,63 @@ namespace Lingua.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("WordSetId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("TenantId");
 
+                    b.HasIndex("WordSetId");
+
                     b.HasIndex("Language", "Level", "UnitNo");
 
                     b.ToTable("VocabularyItems");
+                });
+
+            modelBuilder.Entity("Lingua.Api.Modules.Games.WordSet", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Language")
+                        .IsRequired()
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
+                    b.Property<string>("Level")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("UnitNo")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("TenantId", "Language");
+
+                    b.ToTable("WordSets");
                 });
 
             modelBuilder.Entity("Lingua.Api.Modules.Reports.StudentCertificate", b =>
@@ -2185,6 +2308,116 @@ namespace Lingua.Api.Data.Migrations
                     b.HasIndex("TenantId", "DayOfWeek", "TeacherId");
 
                     b.ToTable("ScheduleSlots");
+                });
+
+            modelBuilder.Entity("Lingua.Api.Modules.Settings.SmsLog", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("MessageBody")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("PhoneNumber")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("ProviderResponse")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("TenantId", "CreatedAtUtc");
+
+                    b.ToTable("SmsLogs");
+                });
+
+            modelBuilder.Entity("Lingua.Api.Modules.Settings.TenantNotificationSettings", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AutoSmsOnAbsence")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("AutoSmsOnExamResult")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("AutoSmsOnMakeupLesson")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("AutoSmsOnPaymentDue")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("SmsEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("SmsPasswordEncrypted")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SmsProvider")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("SmsSenderHeader")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SmsUsername")
+                        .HasColumnType("text");
+
+                    b.Property<string>("TemplateAbsence")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TemplateExam")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TemplatePayment")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId")
+                        .IsUnique();
+
+                    b.ToTable("TenantNotificationSettings");
                 });
 
             modelBuilder.Entity("Lingua.Api.Modules.Tenants.Tenant", b =>
@@ -2382,6 +2615,15 @@ namespace Lingua.Api.Data.Migrations
                     b.HasOne("Lingua.Api.Modules.Academic.SchoolClass", null)
                         .WithMany()
                         .HasForeignKey("ClassId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Lingua.Api.Modules.Auth.PasswordResetCode", b =>
+                {
+                    b.HasOne("Lingua.Api.Modules.Auth.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
@@ -2756,6 +2998,14 @@ namespace Lingua.Api.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Lingua.Api.Modules.Games.VocabularyItem", b =>
+                {
+                    b.HasOne("Lingua.Api.Modules.Games.WordSet", null)
+                        .WithMany("Items")
+                        .HasForeignKey("WordSetId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
             modelBuilder.Entity("Lingua.Api.Modules.Reports.StudentCertificate", b =>
                 {
                     b.HasOne("Lingua.Api.Modules.Auth.User", null)
@@ -2870,6 +3120,11 @@ namespace Lingua.Api.Data.Migrations
             modelBuilder.Entity("Lingua.Api.Modules.Games.LiveArenaSession", b =>
                 {
                     b.Navigation("Participants");
+                });
+
+            modelBuilder.Entity("Lingua.Api.Modules.Games.WordSet", b =>
+                {
+                    b.Navigation("Items");
                 });
 #pragma warning restore 612, 618
         }

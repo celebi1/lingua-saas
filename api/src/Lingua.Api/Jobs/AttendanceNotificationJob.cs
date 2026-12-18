@@ -25,18 +25,24 @@ public class AttendanceNotificationJob(
         var sNames = await db.Users.Where(u => sIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName);
         var links = await db.ParentStudents.Where(p => sIds.Contains(p.StudentUserId)).ToListAsync();
 
+        var notifCfg = await db.TenantNotificationSettings.FirstOrDefaultAsync();
+        var tpl = notifCfg?.TemplateAbsence;
         var now = Utc.Now;
         var created = new List<AppNotification>();
         foreach (var r in flagged)
         {
             var sName = sNames.GetValueOrDefault(r.StudentId, "Öğrenci");
             var label = r.Status == AttendanceStatus.Absent ? "devamsız" : "geç kaldı";
+            var dateStr = session.LessonAtUtc.ToString("dd.MM.yyyy HH:mm");
+            var body = r.Status == AttendanceStatus.Absent && !string.IsNullOrWhiteSpace(tpl)
+                ? tpl.Replace("{OgrenciAdi}", sName).Replace("{Tarih}", dateStr).Replace("{Sinif}", clsName)
+                : $"{sName}, {dateStr} UTC dersinde {label} olarak işaretlendi.";
             foreach (var p in links.Where(l => l.StudentUserId == r.StudentId))
             {
                 var n = new AppNotification
                 {
                     UserId = p.ParentUserId, Type = "AttendanceAlert", Title = $"Yoklama bildirimi ({clsName})",
-                    Body = $"{sName}, {session.LessonAtUtc:dd.MM.yyyy HH:mm} UTC dersinde {label} olarak işaretlendi.",
+                    Body = body,
                     RelatedId = session.Id
                 };
                 db.AppNotifications.Add(n);

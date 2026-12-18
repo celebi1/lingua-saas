@@ -18,7 +18,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         curl \
         fontconfig \
+        libfontconfig1 \
+        libfreetype6 \
         fonts-dejavu \
+        fonts-dejavu-core \
+        fonts-liberation \
         fonts-noto \
     && fc-cache -f \
     && rm -rf /var/lib/apt/lists/*

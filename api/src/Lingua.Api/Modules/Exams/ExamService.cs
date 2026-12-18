@@ -1,14 +1,105 @@
+using System.Text.RegularExpressions;
 using Lingua.Api.Common;
 using Lingua.Api.Data;
+using Lingua.Api.Infrastructure.Notifications;
 using Lingua.Api.Modules.Academic;
+using Lingua.Api.Modules.Communication;
 using Lingua.Api.Modules.Exams.Storage;
+using Lingua.Api.Modules.Games;
 using Microsoft.EntityFrameworkCore;
 
 namespace Lingua.Api.Modules.Exams;
 
-public class ExamService(AppDbContext db, ITenantContext tenant, ClassAccess access, IFileStorageService storage)
+public class ExamService(AppDbContext db, ITenantContext tenant, ClassAccess access, IFileStorageService storage, INotificationDispatcher dispatcher)
 {
     private static readonly string[] Keys = ["A", "B", "C", "D", "E"];
+
+    public async Task<ExamDto> GenerateFromVocabAsync(GenerateExamFromVocabDto dto)
+    {
+        var cls = await access.RequireManageAsync(dto.ClassId);
+        var level = dto.Level.Trim().ToUpperInvariant();
+        var allLangPool = await db.VocabularyItems
+            .Where(v => v.Language == dto.Language && (v.ClassId == null || v.ClassId == dto.ClassId))
+            .ToListAsync();
+
+        var src = (dto.SourceType ?? "Mixed").Trim();
+        List<VocabularyItem> pool;
+        if (src.Equals("Global", StringComparison.OrdinalIgnoreCase))
+            pool = allLangPool.Where(v => v.TenantId == null && v.Level == level).ToList();
+        else if (src.Equals("TenantSet", StringComparison.OrdinalIgnoreCase))
+            pool = dto.WordSetId is { } wsid
+                ? allLangPool.Where(v => v.TenantId != null && v.WordSetId == wsid).ToList()
+                : allLangPool.Where(v => v.TenantId != null && v.Level == level).ToList();
+        else
+            pool = dto.WordSetId is { } wsid
+                ? allLangPool.Where(v => (v.TenantId == null && v.Level == level) || v.WordSetId == wsid).ToList()
+                : allLangPool.Where(v => v.Level == level).ToList();
+
+        if (dto.UnitNo is { } u && !(src.Equals("TenantSet", StringComparison.OrdinalIgnoreCase) && dto.WordSetId is not null))
+        {
+            var filtered = pool.Where(v => v.UnitNo == u).ToList();
+            if (filtered.Count > 0) pool = filtered;
+        }
+        if (pool.Count == 0 || allLangPool.Count < 2)
+            throw AppException.BadRequest("Sınav üretmek için seçilen kaynakta yeterli kelime yok.");
+
+        var optCount = Math.Clamp(dto.OptionCount, 2, 5);
+        var picked = pool.OrderBy(_ => Random.Shared.Next()).Take(dto.QuestionCount).ToList();
+        var start = Utc.From(dto.StartsAt);
+        var end = Utc.From(dto.EndsAt);
+        if (start is not null && end is not null && end <= start)
+            throw AppException.BadRequest("Bitiş, başlangıçtan sonra olmalı.");
+
+        var exam = new Exam
+        {
+            ClassId = cls.Id,
+            Title = string.IsNullOrWhiteSpace(dto.Title) ? $"{dto.Language} {level} Kelime Sınavı" : dto.Title.Trim(),
+            StartsAtUtc = start, EndsAtUtc = end, IsPublished = dto.Publish, CreatedBy = tenant.RequireUserId()
+        };
+
+        var order = 0;
+        foreach (var v in picked)
+        {
+            string prompt; string correct; List<string> distractors;
+            if (dto.QuestionType == VocabQuestionType.TrToTarget)
+            {
+                prompt = $"\"{v.MeaningTr}\" kelimesinin {dto.Language} karşılığı nedir?";
+                correct = v.Word;
+                distractors = allLangPool.Where(p => p.Id != v.Id && p.Word != v.Word).Select(p => p.Word).Distinct().OrderBy(_ => Random.Shared.Next()).Take(optCount - 1).ToList();
+            }
+            else if (dto.QuestionType == VocabQuestionType.Cloze && !string.IsNullOrWhiteSpace(v.ExampleSentence)
+                     && Regex.IsMatch(v.ExampleSentence, Regex.Escape(v.Word), RegexOptions.IgnoreCase))
+            {
+                prompt = Regex.Replace(v.ExampleSentence, Regex.Escape(v.Word), "___", RegexOptions.IgnoreCase);
+                correct = v.Word;
+                distractors = allLangPool.Where(p => p.Id != v.Id && p.Word != v.Word).Select(p => p.Word).Distinct().OrderBy(_ => Random.Shared.Next()).Take(optCount - 1).ToList();
+            }
+            else
+            {
+                prompt = string.IsNullOrWhiteSpace(v.GrammarTag) ? $"\"{v.Word}\" kelimesinin Türkçe anlamı nedir?" : $"\"{v.Word}\" ({v.GrammarTag}) kelimesinin Türkçe anlamı nedir?";
+                correct = v.MeaningTr;
+                distractors = allLangPool.Where(p => p.Id != v.Id && p.MeaningTr != v.MeaningTr).Select(p => p.MeaningTr).Distinct().OrderBy(_ => Random.Shared.Next()).Take(optCount - 1).ToList();
+            }
+
+            var opts = distractors.Append(correct).OrderBy(_ => Random.Shared.Next()).ToList();
+            if (opts.Count < 2) continue;
+            var ci = opts.IndexOf(correct);
+            var q = new ExamQuestion
+            {
+                OrderNo = ++order, Mode = QuestionMode.Text, Text = prompt, OptionCount = opts.Count,
+                CorrectOptionKey = Keys[ci], Points = dto.PointsPerQuestion, TopicTag = $"Ünite {v.UnitNo}"
+            };
+            for (var i = 0; i < opts.Count; i++) q.Options.Add(new ExamOption { OptionKey = Keys[i], Text = opts[i] });
+            exam.Questions.Add(q);
+        }
+
+        if (exam.Questions.Count == 0)
+            throw AppException.BadRequest("Seçilen kelimelerden yeterli soru oluşturulamadı.");
+
+        db.Exams.Add(exam);
+        await db.SaveChangesAsync();
+        return ToDto(exam, true);
+    }
 
     public async Task<ExamDto> CreateExamAsync(Guid classId, CreateExamDto dto)
     {
@@ -139,7 +230,29 @@ public class ExamService(AppDbContext db, ITenantContext tenant, ClassAccess acc
         }
         db.ExamAttempts.Add(attempt);
         await db.SaveChangesAsync();
-        return await BuildAnalyticsAsync(exam, attempt);
+
+        var analytics = await BuildAnalyticsAsync(exam, attempt);
+
+        // Notify linked parents of exam result (SMS is gated by TenantNotificationSettings.AutoSmsOnExamResult & SmsOptIn).
+        var parentIds = await db.ParentStudents.Where(p => p.StudentUserId == me).Select(p => p.ParentUserId).ToListAsync();
+        if (parentIds.Count > 0)
+        {
+            var sName = await db.Users.Where(u => u.Id == me).Select(u => u.FullName).FirstOrDefaultAsync() ?? "Öğrenci";
+            var clsName = await db.Classes.Where(c => c.Id == exam.ClassId).Select(c => c.Name).FirstOrDefaultAsync() ?? "";
+            var notifCfg = await db.TenantNotificationSettings.FirstOrDefaultAsync();
+            var tpl = notifCfg?.TemplateExam ?? "Sayın veli, {OgrenciAdi} {Sinif} sınavını tamamladı. Başarı: %{Puan}.";
+            var body = tpl.Replace("{OgrenciAdi}", sName).Replace("{Sinif}", string.IsNullOrEmpty(clsName) ? exam.Title : clsName)
+                .Replace("{Tarih}", now.ToString("dd.MM.yyyy")).Replace("{Puan}", analytics.Percent.ToString("0.#"));
+            var title = $"Sınav sonucu: {exam.Title}";
+            var tid = tenant.RequireTenantId();
+            var notifs = parentIds.Select(pid => new AppNotification { UserId = pid, Type = "ExamResult", Title = title, Body = body, RelatedId = exam.Id }).ToList();
+            db.AppNotifications.AddRange(notifs);
+            await db.SaveChangesAsync();
+            foreach (var n in notifs)
+                await dispatcher.DispatchAsync(new NotificationDispatchRequest(tid, n.UserId, n.Id, "ExamResult", title, body, new() { ["route"] = "exams" }, SendSms: true, SendEmail: true, SendPush: true));
+        }
+
+        return analytics;
     }
 
     /// <summary>Student (self), parent (own child), class teacher or director.</summary>

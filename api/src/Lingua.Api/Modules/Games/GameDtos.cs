@@ -3,14 +3,18 @@ using Lingua.Api.Modules.Academic;
 
 namespace Lingua.Api.Modules.Games;
 
+// ---------- Word sets ----------
+public record CreateWordSetDto([Required, MaxLength(150)] string Name, [MaxLength(400)] string? Description, TargetLang Language, [Required, MaxLength(10)] string Level, [Range(1, 1000)] int UnitNo = 1);
+public record WordSetDto(Guid Id, string Name, string? Description, TargetLang Language, string Level, int UnitNo, int WordCount, DateTime CreatedAtUtc);
+
 // ---------- Content pool ----------
 public record CreateVocabularyDto(
     TargetLang Language, [Required, MaxLength(10)] string Level, [Range(1, 1000)] int UnitNo,
     [Required, MaxLength(200)] string Word, [Required, MaxLength(300)] string MeaningTr,
     [Required, MaxLength(500)] string ExampleSentence, [MaxLength(50)] string? GrammarTag,
-    string? AudioUrl, bool IsGlobal, Guid? ClassId);
+    string? AudioUrl, bool IsGlobal, Guid? ClassId, Guid? WordSetId = null);
 
-public record VocabularyDto(Guid Id, Guid? TenantId, Guid? ClassId, TargetLang Language, string Level, int UnitNo, string Word,
+public record VocabularyDto(Guid Id, Guid? TenantId, Guid? ClassId, Guid? WordSetId, TargetLang Language, string Level, int UnitNo, string Word,
     string MeaningTr, string ExampleSentence, string? GrammarTag, bool IsRtl, string? AudioUrl);
 
 public record GrammarPayloadDto(List<string> Tokens, int? BlankIndex, List<string>? Options, string? CorrectAnswer, string? Explanation, string? TranslationTr);

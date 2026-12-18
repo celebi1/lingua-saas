@@ -15,6 +15,9 @@ public class ExamsController(ExamService svc) : ControllerBase
     [HttpPost("classes/{classId:guid}/exams"), Authorize(Roles = Editors)]
     public async Task<IActionResult> Create(Guid classId, CreateExamDto dto) => Ok(await svc.CreateExamAsync(classId, dto));
 
+    [HttpPost("exams/generate-from-vocab"), Authorize(Roles = Editors)]
+    public async Task<IActionResult> GenerateFromVocab(GenerateExamFromVocabDto dto) => Ok(await svc.GenerateFromVocabAsync(dto));
+
     [HttpGet("exams/{examId:guid}"), Authorize(Roles = $"{Editors},{Roles.Student}")]
     public async Task<IActionResult> Get(Guid examId) => Ok(await svc.GetAsync(examId));
 

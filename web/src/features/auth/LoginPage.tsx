@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import axios from 'axios';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { ChevronDown, ChevronUp, Languages, Lock, Mail } from 'lucide-react';
-import { api, getErrorMessage } from '../../api/client';
+import { ArrowLeft, ChevronDown, ChevronUp, KeyRound, Languages, Lock, Mail } from 'lucide-react';
+import { API_URL, api, getErrorMessage } from '../../api/client';
 import type { AuthResponseDto } from '../../api/types';
 import { defaultRouteForRole, useAuthStore } from '../../store/authStore';
 import { Alert, Button, Card, inputClass, labelClass } from '../../components/Ui';
@@ -15,6 +16,7 @@ const loginSchema = z.object({
 });
 
 type LoginValues = z.infer<typeof loginSchema>;
+type AuthView = 'login' | 'forgot-email' | 'forgot-reset';
 
 const DEMO_ACCOUNTS = [
   { label: 'Süper Admin', email: 'admin@lingua.dev' },
@@ -27,13 +29,24 @@ const DEMO_ACCOUNTS = [
 export function LoginPage() {
   const navigate = useNavigate();
   const setAuth = useAuthStore((s) => s.setAuth);
+  const [view, setView] = useState<AuthView>('login');
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [showDemo, setShowDemo] = useState(false);
+
+  // Forgot password state
+  const [fpEmail, setFpEmail] = useState('');
+  const [fpInfo, setFpInfo] = useState<{ message: string; sentViaEmail: boolean } | null>(null);
+  const [fpCode, setFpCode] = useState('');
+  const [fpNewPassword, setFpNewPassword] = useState('');
+  const [fpConfirm, setFpConfirm] = useState('');
+  const [fpBusy, setFpBusy] = useState(false);
 
   const {
     register,
     handleSubmit,
     setValue,
+    getValues,
     formState: { errors, isSubmitting },
   } = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
@@ -42,6 +55,7 @@ export function LoginPage() {
 
   async function onSubmit(values: LoginValues) {
     setError(null);
+    setSuccessMsg(null);
     try {
       const res = await api.post<AuthResponseDto>('/auth/login', values);
       const { accessToken, refreshToken, user } = res.data;
@@ -49,6 +63,69 @@ export function LoginPage() {
       navigate(defaultRouteForRole(user.role), { replace: true });
     } catch (err) {
       setError(getErrorMessage(err, 'Giriş başarısız. Bilgilerinizi kontrol edin.'));
+    }
+  }
+
+  function openForgot() {
+    setError(null);
+    setSuccessMsg(null);
+    setFpInfo(null);
+    setFpCode('');
+    setFpNewPassword('');
+    setFpConfirm('');
+    const currentEmail = getValues('email')?.trim() ?? '';
+    if (currentEmail) setFpEmail(currentEmail);
+    setView('forgot-email');
+  }
+
+  async function handleForgotSend(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setFpBusy(true);
+    try {
+      const res = await axios.post<{ message: string; sentViaEmail: boolean }>(
+        `${API_URL}/api/v1/auth/forgot-password`,
+        { email: fpEmail.trim() },
+      );
+      setFpInfo(res.data);
+      setView('forgot-reset');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Sıfırlama kodu gönderilemedi.'));
+    } finally {
+      setFpBusy(false);
+    }
+  }
+
+  async function handleForgotReset(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (fpCode.trim().length !== 6) {
+      setError('Lütfen 6 haneli doğrulama kodunu girin.');
+      return;
+    }
+    if (fpNewPassword.length < 6) {
+      setError('Yeni şifre en az 6 karakter olmalıdır.');
+      return;
+    }
+    if (fpNewPassword !== fpConfirm) {
+      setError('Yeni şifre ve tekrar alanı eşleşmiyor.');
+      return;
+    }
+    setFpBusy(true);
+    try {
+      await axios.post(`${API_URL}/api/v1/auth/reset-password`, {
+        email: fpEmail.trim(),
+        code: fpCode.trim(),
+        newPassword: fpNewPassword,
+      });
+      setValue('email', fpEmail.trim(), { shouldValidate: true });
+      setValue('password', '');
+      setSuccessMsg('Şifreniz başarıyla sıfırlandı. Yeni şifrenizle giriş yapabilirsiniz.');
+      setView('login');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Şifre sıfırlanamadı. Kodu kontrol edin.'));
+    } finally {
+      setFpBusy(false);
     }
   }
 
@@ -66,83 +143,226 @@ export function LoginPage() {
         </div>
 
         <Card className="p-6">
-          <h2 className="mb-4 text-lg font-semibold text-slate-900">Hesabınıza giriş yapın</h2>
-          {error && <Alert className="mb-4">{error}</Alert>}
+          {view === 'login' ? (
+            <>
+              <h2 className="mb-4 text-lg font-semibold text-slate-900">Hesabınıza giriş yapın</h2>
+              {error && <Alert className="mb-4">{error}</Alert>}
+              {successMsg && <Alert tone="emerald" className="mb-4">{successMsg}</Alert>}
 
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            <div>
-              <label className={labelClass} htmlFor="email">
-                E-posta
-              </label>
-              <div className="relative">
-                <Mail className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-                <input
-                  id="email"
-                  type="email"
-                  autoComplete="email"
-                  placeholder="ornek@lingua.dev"
-                  className={`${inputClass} pl-9`}
-                  {...register('email')}
-                />
+              <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+                <div>
+                  <label className={labelClass} htmlFor="email">
+                    E-posta
+                  </label>
+                  <div className="relative">
+                    <Mail className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                    <input
+                      id="email"
+                      type="email"
+                      autoComplete="email"
+                      placeholder="ornek@lingua.dev"
+                      className={`${inputClass} pl-9`}
+                      {...register('email')}
+                    />
+                  </div>
+                  {errors.email && (
+                    <p className="mt-1 text-xs text-rose-600">{errors.email.message}</p>
+                  )}
+                </div>
+
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="block text-xs font-medium text-slate-700" htmlFor="password">
+                      Şifre
+                    </label>
+                    <button
+                      type="button"
+                      onClick={openForgot}
+                      className="text-xs font-medium text-indigo-600 hover:text-indigo-700 hover:underline"
+                    >
+                      Şifremi Unuttum
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                    <input
+                      id="password"
+                      type="password"
+                      autoComplete="current-password"
+                      placeholder="••••••••"
+                      className={`${inputClass} pl-9`}
+                      {...register('password')}
+                    />
+                  </div>
+                  {errors.password && (
+                    <p className="mt-1 text-xs text-rose-600">{errors.password.message}</p>
+                  )}
+                </div>
+
+                <Button type="submit" loading={isSubmitting} className="w-full" size="lg">
+                  Giriş Yap
+                </Button>
+              </form>
+
+              <div className="mt-5 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setShowDemo((v) => !v)}
+                  className="flex w-full items-center justify-between text-xs font-medium text-slate-500 hover:text-indigo-600"
+                >
+                  <span>Demo hesapları göster (Şifre: Demo123!)</span>
+                  {showDemo ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                </button>
+                {showDemo && (
+                  <div className="mt-2.5 grid grid-cols-1 gap-1.5">
+                    {DEMO_ACCOUNTS.map((acc) => (
+                      <button
+                        key={acc.email}
+                        type="button"
+                        onClick={() => {
+                          setValue('email', acc.email, { shouldValidate: true });
+                          setValue('password', 'Demo123!', { shouldValidate: true });
+                        }}
+                        className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-1.5 text-left text-xs hover:border-indigo-300 hover:bg-indigo-50/50"
+                      >
+                        <span className="font-medium text-slate-700">{acc.label}</span>
+                        <span className="font-mono text-[11px] text-slate-500">{acc.email}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-              {errors.email && (
-                <p className="mt-1 text-xs text-rose-600">{errors.email.message}</p>
+            </>
+          ) : view === 'forgot-email' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => { setError(null); setView('login'); }}
+                className="mb-3 inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Giriş ekranına dön
+              </button>
+              <h2 className="text-lg font-semibold text-slate-900">Şifremi Unuttum</h2>
+              <p className="mt-1 mb-4 text-xs text-slate-500">
+                Hesabınıza kayıtlı e-posta adresini girin. 6 haneli sıfırlama kodu oluşturulacaktır.
+              </p>
+              {error && <Alert className="mb-4">{error}</Alert>}
+
+              <form onSubmit={handleForgotSend} className="space-y-4">
+                <div>
+                  <label className={labelClass} htmlFor="fp-email">
+                    E-posta
+                  </label>
+                  <div className="relative">
+                    <Mail className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                    <input
+                      id="fp-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      placeholder="ornek@lingua.dev"
+                      className={`${inputClass} pl-9`}
+                      value={fpEmail}
+                      onChange={(e) => setFpEmail(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <Button type="submit" loading={fpBusy} className="w-full" size="lg">
+                  Sıfırlama Kodu Gönder
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!fpEmail.trim()) {
+                      setError('Önce e-posta adresinizi girin.');
+                      return;
+                    }
+                    setError(null);
+                    setView('forgot-reset');
+                  }}
+                  className="block w-full text-center text-xs font-medium text-slate-500 hover:text-indigo-600"
+                >
+                  Zaten 6 haneli kodum var
+                </button>
+              </form>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => { setError(null); setView('forgot-email'); }}
+                className="mb-3 inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Geri
+              </button>
+              <h2 className="text-lg font-semibold text-slate-900">Yeni Şifre Belirle</h2>
+              <p className="mt-1 mb-4 text-xs text-slate-500">
+                <span className="font-medium text-slate-700">{fpEmail}</span> hesabı için 6 haneli kodu ve yeni şifrenizi girin.
+              </p>
+              {fpInfo && (
+                <Alert tone={fpInfo.sentViaEmail ? 'emerald' : 'amber'} className="mb-4">
+                  {fpInfo.message}
+                </Alert>
               )}
-            </div>
+              {error && <Alert className="mb-4">{error}</Alert>}
 
-            <div>
-              <label className={labelClass} htmlFor="password">
-                Şifre
-              </label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-                <input
-                  id="password"
-                  type="password"
-                  autoComplete="current-password"
-                  placeholder="••••••••"
-                  className={`${inputClass} pl-9`}
-                  {...register('password')}
-                />
-              </div>
-              {errors.password && (
-                <p className="mt-1 text-xs text-rose-600">{errors.password.message}</p>
-              )}
-            </div>
-
-            <Button type="submit" loading={isSubmitting} className="w-full" size="lg">
-              Giriş Yap
-            </Button>
-          </form>
-
-          <div className="mt-5 border-t border-slate-100 pt-4">
-            <button
-              type="button"
-              onClick={() => setShowDemo((v) => !v)}
-              className="flex w-full items-center justify-between text-xs font-medium text-slate-500 hover:text-indigo-600"
-            >
-              <span>Demo hesapları göster (Şifre: Demo123!)</span>
-              {showDemo ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-            </button>
-            {showDemo && (
-              <div className="mt-2.5 grid grid-cols-1 gap-1.5">
-                {DEMO_ACCOUNTS.map((acc) => (
-                  <button
-                    key={acc.email}
-                    type="button"
-                    onClick={() => {
-                      setValue('email', acc.email, { shouldValidate: true });
-                      setValue('password', 'Demo123!', { shouldValidate: true });
-                    }}
-                    className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-1.5 text-left text-xs hover:border-indigo-300 hover:bg-indigo-50/50"
-                  >
-                    <span className="font-medium text-slate-700">{acc.label}</span>
-                    <span className="font-mono text-[11px] text-slate-500">{acc.email}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+              <form onSubmit={handleForgotReset} className="space-y-3.5">
+                <div>
+                  <label className={labelClass} htmlFor="fp-code">
+                    6 Haneli Kod
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                    <input
+                      id="fp-code"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      placeholder="123456"
+                      className={`${inputClass} pl-9 font-mono tracking-widest`}
+                      value={fpCode}
+                      onChange={(e) => setFpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="fp-new">
+                    Yeni Şifre
+                  </label>
+                  <input
+                    id="fp-new"
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    minLength={6}
+                    placeholder="En az 6 karakter"
+                    className={inputClass}
+                    value={fpNewPassword}
+                    onChange={(e) => setFpNewPassword(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="fp-confirm">
+                    Yeni Şifre (Tekrar)
+                  </label>
+                  <input
+                    id="fp-confirm"
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    minLength={6}
+                    className={inputClass}
+                    value={fpConfirm}
+                    onChange={(e) => setFpConfirm(e.target.value)}
+                  />
+                </div>
+                <Button type="submit" loading={fpBusy} className="w-full" size="lg">
+                  Şifreyi Sıfırla
+                </Button>
+              </form>
+            </>
+          )}
         </Card>
       </div>
     </div>

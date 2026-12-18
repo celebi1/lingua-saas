@@ -39,17 +39,22 @@ public record VerifyCertificateDto(
     string? StudentMaskedName, string? StudentFullName, TargetLang? Language, string? CompletedLevel, DateTime? CompletedAtUtc);
 
 // ---------- Service ----------
-public class ReportService(AppDbContext db, ITenantContext tenant, IWebHostEnvironment env, IHttpClientFactory http, IConfiguration cfg)
+public class ReportService(AppDbContext db, ITenantContext tenant, IWebHostEnvironment env, IHttpClientFactory http, IConfiguration cfg, ILogger<ReportService> log)
 {
+    private static readonly object PdfLock = new();
     private static bool _pdfInit;
 
     private static void EnsurePdf()
     {
         if (_pdfInit) return;
-        QuestPDF.Settings.License = LicenseType.Community;
-        // Prevents crashes on environments lacking Arabic/Cyrillic system fonts.
-        QuestPDF.Settings.CheckIfAllTextGlyphsAreAvailable = false;
-        _pdfInit = true;
+        lock (PdfLock)
+        {
+            if (_pdfInit) return;
+            QuestPDF.Settings.License = LicenseType.Community;
+            // Prevents crashes on environments lacking specific Arabic/Cyrillic glyphs.
+            QuestPDF.Settings.CheckIfAllTextGlyphsAreAvailable = false;
+            _pdfInit = true;
+        }
     }
 
     private async Task RequireCanViewStudentAsync(Guid studentId)
@@ -66,35 +71,55 @@ public class ReportService(AppDbContext db, ITenantContext tenant, IWebHostEnvir
         if (!ok) throw AppException.Forbidden();
     }
 
-    private async Task<byte[]?> LoadLogoAsync(string? logoUrl, CancellationToken ct)
+    private async Task<QuestPDF.Infrastructure.Image?> LoadLogoAsync(string? logoUrl, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(logoUrl)) return null;
         try
         {
+            byte[]? raw = null;
             if (logoUrl.StartsWith("/uploads/"))
             {
                 var rel = logoUrl["/uploads/".Length..].Replace('/', Path.DirectorySeparatorChar);
                 var root = Path.Combine(env.WebRootPath ?? Path.Combine(env.ContentRootPath, "wwwroot"), "uploads");
                 var full = Path.GetFullPath(Path.Combine(root, rel));
                 if (full.StartsWith(Path.GetFullPath(root)) && File.Exists(full))
-                    return await File.ReadAllBytesAsync(full, ct);
+                    raw = await File.ReadAllBytesAsync(full, ct);
             }
             else if (logoUrl.StartsWith("http://") || logoUrl.StartsWith("https://"))
             {
                 var client = http.CreateClient();
                 client.Timeout = TimeSpan.FromSeconds(5);
-                return await client.GetByteArrayAsync(logoUrl, ct);
+                raw = await client.GetByteArrayAsync(logoUrl, ct);
             }
+            // Validate decoded image so corrupt/SVG/HTML responses never throw inside QuestPDF layout.
+            return raw is { Length: > 0 } ? QuestPDF.Infrastructure.Image.FromBinaryData(raw) : null;
         }
-        catch { /* logo is optional */ }
-        return null;
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "PDF logosu yüklenemedi, logosuz devam ediliyor: {Url}", logoUrl);
+            return null;
+        }
     }
 
     private static string SafeHex(string? hex)
         => !string.IsNullOrWhiteSpace(hex) && hex.StartsWith('#') && hex.Length == 7 ? hex : "#4F46E5";
 
+    private static string SanitizeFileName(string raw)
+    {
+        var map = new Dictionary<char, char> { ['ç'] = 'c', ['Ç'] = 'C', ['ğ'] = 'g', ['Ğ'] = 'G', ['ı'] = 'i', ['İ'] = 'I', ['ö'] = 'o', ['Ö'] = 'O', ['ş'] = 's', ['Ş'] = 'S', ['ü'] = 'u', ['Ü'] = 'U' };
+        var chars = raw.Select(c => map.TryGetValue(c, out var r) ? r : (char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '_')).ToArray();
+        var s = new string(chars).Trim('_');
+        return string.IsNullOrEmpty(s) ? "ogrenci" : s;
+    }
+
     private static TextStyle BaseText(float size = 10, string? color = null)
-        => TextStyle.Default.FontSize(size).FontColor(color ?? "#0F172A").Fallback(f => f.FontFamily("Arial"));
+        => TextStyle.Default
+            .FontFamily("DejaVu Sans")
+            .FontSize(size)
+            .FontColor(color ?? "#0F172A")
+            .Fallback(f => f.FontFamily("Noto Sans")
+                .Fallback(f2 => f2.FontFamily("Noto Sans Arabic")
+                    .Fallback(f3 => f3.FontFamily("Liberation Sans"))));
 
     // ---------------- Report Card PDF ----------------
     public async Task<(byte[] Bytes, string FileName)> BuildReportCardPdfAsync(Guid studentId, CancellationToken ct)
@@ -104,11 +129,15 @@ public class ReportService(AppDbContext db, ITenantContext tenant, IWebHostEnvir
 
         var student = await db.Users.FirstOrDefaultAsync(u => u.Id == studentId && u.Role == Roles.Student, ct)
             ?? throw AppException.NotFound("Öğrenci");
-        var tInfo = await db.Tenants.FirstAsync(t => t.Id == student.TenantId!.Value, ct);
+        if (student.TenantId is not { } tid) throw AppException.BadRequest("Öğrenciye ait kurum bulunamadı.");
+        var tInfo = await db.Tenants.FirstOrDefaultAsync(t => t.Id == tid, ct)
+            ?? throw AppException.NotFound("Kurum");
         var accent = SafeHex(tInfo.PrimaryColorHex);
         var logo = await LoadLogoAsync(tInfo.LogoUrl, ct);
 
-        var classNames = await (from cs in db.ClassStudents where cs.StudentId == studentId join c in db.Classes on cs.ClassId equals c.Id select c.Name).ToListAsync(ct);
+        var classRows = await (from cs in db.ClassStudents where cs.StudentId == studentId join c in db.Classes on cs.ClassId equals c.Id select new { c.Id, c.Name }).ToListAsync(ct);
+        var classNames = classRows.Select(c => c.Name).ToList();
+        var classIds = classRows.Select(c => c.Id).ToList();
 
         // Attendance
         var att = await db.AttendanceRecords.Where(r => r.StudentId == studentId).Select(r => r.Status).ToListAsync(ct);
@@ -119,25 +148,30 @@ public class ReportService(AppDbContext db, ITenantContext tenant, IWebHostEnvir
 
         // Exams & unit breakdown
         var attempts = await db.ExamAttempts.Where(a => a.StudentId == studentId).Select(a => new { a.Id, a.Score, a.MaxScore }).ToListAsync(ct);
-        var examAvg = attempts.Count == 0 ? 0m : Math.Round(attempts.Average(a => a.MaxScore == 0 ? 0m : a.Score * 100m / a.MaxScore), 1);
+        var examAvg = attempts.Count == 0 ? 0m : Math.Round(attempts.Average(a => a.MaxScore <= 0 ? 0m : a.Score * 100m / a.MaxScore), 1);
         var attemptIds = attempts.Select(a => a.Id).ToList();
-        var unitRows = await (from ans in db.ExamAnswers
-                              where attemptIds.Contains(ans.AttemptId)
-                              join q in db.ExamQuestions on ans.QuestionId equals q.Id
-                              where q.UnitId != null
-                              join u in db.Units on q.UnitId!.Value equals u.Id
-                              select new { u.Title, ans.IsCorrect }).ToListAsync(ct);
-        var unitStats = unitRows.GroupBy(x => x.Title).Select(g => new
+        var unitStats = new List<(string Title, int Total, int Correct, decimal Pct)>();
+        if (attemptIds.Count > 0)
         {
-            Title = g.Key, Total = g.Count(), Correct = g.Count(x => x.IsCorrect),
-            Pct = Math.Round(g.Count(x => x.IsCorrect) * 100m / g.Count(), 1)
-        }).OrderByDescending(x => x.Pct).ToList();
+            var rawUnits = await (from ans in db.ExamAnswers
+                                  where attemptIds.Contains(ans.AttemptId)
+                                  join q in db.ExamQuestions on ans.QuestionId equals q.Id
+                                  where q.UnitId != null
+                                  join u in db.Units on q.UnitId!.Value equals u.Id
+                                  select new { u.Title, ans.IsCorrect }).ToListAsync(ct);
+            unitStats = rawUnits.GroupBy(x => x.Title)
+                .Select(g => (
+                    Title: g.Key ?? "Ünite",
+                    Total: g.Count(),
+                    Correct: g.Count(x => x.IsCorrect),
+                    Pct: g.Count() == 0 ? 0m : Math.Round(g.Count(x => x.IsCorrect) * 100m / g.Count(), 1)))
+                .OrderByDescending(x => x.Pct).ToList();
+        }
 
         // Homework
-        var classIds = await db.ClassStudents.Where(cs => cs.StudentId == studentId).Select(cs => cs.ClassId).ToListAsync(ct);
-        var hwTotal = await db.Homeworks.CountAsync(h => classIds.Contains(h.ClassId), ct);
+        var hwTotal = classIds.Count == 0 ? 0 : await db.Homeworks.CountAsync(h => classIds.Contains(h.ClassId), ct);
         var hwDone = await db.HomeworkSubmissions.CountAsync(s => s.StudentId == studentId, ct);
-        var hwPct = hwTotal == 0 ? 100m : Math.Round(hwDone * 100m / hwTotal, 1);
+        var hwPct = hwTotal == 0 ? 100m : Math.Round(Math.Min(hwDone, hwTotal) * 100m / hwTotal, 1);
 
         // Games
         var totalXp = await db.GameSessions.Where(s => s.StudentId == studentId && s.CompletedAtUtc != null).SumAsync(s => (int?)s.Xp, ct) ?? 0;
@@ -222,7 +256,7 @@ public class ReportService(AppDbContext db, ITenantContext tenant, IWebHostEnvir
             });
         }).GeneratePdf();
 
-        return (bytes, $"karne-{student.FullName.Replace(' ', '_')}.pdf");
+        return (bytes, $"karne-{SanitizeFileName(student.FullName)}.pdf");
     }
 
     // ---------------- Certificates ----------------

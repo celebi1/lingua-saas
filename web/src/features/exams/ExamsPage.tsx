@@ -1,14 +1,19 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, BarChart3, CheckCircle2, FileDown, FileText, Image as ImageIcon, Plus, Send } from 'lucide-react';
+import { ArrowLeft, BarChart3, CheckCircle2, FileDown, FileText, Image as ImageIcon, Plus, Send, Sparkles } from 'lucide-react';
 import { api, downloadAuthenticatedFile, getErrorMessage, mediaUrl } from '../../api/client';
-import type {
-  ChildDto,
-  ClassDto,
-  ExamAnalyticsDto,
-  ExamDto,
-  ExamSummaryDto,
-  QuestionMode,
-  StudentExamSummaryDto,
+import {
+  TARGET_LANGS,
+  type ArenaSourceType,
+  type ChildDto,
+  type ClassDto,
+  type ExamAnalyticsDto,
+  type ExamDto,
+  type ExamSummaryDto,
+  type QuestionMode,
+  type StudentExamSummaryDto,
+  type TargetLang,
+  type VocabQuestionType,
+  type WordSetDto,
 } from '../../api/types';
 import { useAuthStore } from '../../store/authStore';
 import {
@@ -134,6 +139,22 @@ function StaffExamsView() {
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
 
+  // Generate from vocab modal
+  const [genOpen, setGenOpen] = useState(false);
+  const [genTitle, setGenTitle] = useState('');
+  const [genSourceType, setGenSourceType] = useState<ArenaSourceType>('Global');
+  const [genWordSetId, setGenWordSetId] = useState('');
+  const [genLanguage, setGenLanguage] = useState<TargetLang>('EN');
+  const [genLevel, setGenLevel] = useState('A1');
+  const [genUnitNo, setGenUnitNo] = useState('');
+  const [genQuestionCount, setGenQuestionCount] = useState(10);
+  const [genQuestionType, setGenQuestionType] = useState<VocabQuestionType>('TargetToTr');
+  const [genOptionCount, setGenOptionCount] = useState(4);
+  const [genPoints, setGenPoints] = useState(10);
+  const [genPublish, setGenPublish] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
+  const [wordSets, setWordSets] = useState<WordSetDto[]>([]);
+
   // Question builder
   const [qMode, setQMode] = useState<QuestionMode>('Text');
   const [qText, setQText] = useState('');
@@ -177,6 +198,48 @@ function StaffExamsView() {
       setActiveExam(r.data);
     } catch (err) {
       setError(getErrorMessage(err));
+    }
+  }
+
+  useEffect(() => {
+    if (!genOpen) return;
+    api
+      .get<WordSetDto[]>(`/games/word-sets?language=${genLanguage}`)
+      .then((r) => {
+        setWordSets(r.data);
+        setGenWordSetId((prev) => (r.data.some((ws) => ws.id === prev) ? prev : ''));
+      })
+      .catch(() => setWordSets([]));
+  }, [genOpen, genLanguage]);
+
+  async function handleGenerateFromVocab(e: React.FormEvent) {
+    e.preventDefault();
+    if (!classId) return;
+    setSaving(true);
+    setGenError(null);
+    try {
+      const r = await api.post<ExamDto>('/exams/generate-from-vocab', {
+        classId,
+        title: genTitle.trim() || undefined,
+        sourceType: genSourceType,
+        wordSetId: genSourceType === 'Global' ? null : (genWordSetId || null),
+        language: genLanguage,
+        level: genLevel,
+        unitNo: genUnitNo.trim() ? Number(genUnitNo) : null,
+        questionCount: genQuestionCount,
+        questionType: genQuestionType,
+        optionCount: genOptionCount,
+        pointsPerQuestion: genPoints,
+        publish: genPublish,
+      });
+      setGenOpen(false);
+      setGenTitle('');
+      await loadExams(classId);
+      setActiveExam(r.data);
+    } catch (err) {
+      setGenError(getErrorMessage(err, 'Sınav üretilemedi.'));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -271,6 +334,16 @@ function StaffExamsView() {
             <select className={`${inputClass} w-52`} value={classId} onChange={(e) => setClassId(e.target.value)}>
               {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setGenError(null);
+                setGenOpen(true);
+              }}
+              disabled={!classId}
+            >
+              <Sparkles className="h-4 w-4" /> + Kelime Havuzundan Sınav Üret
+            </Button>
             <Button onClick={() => setCreateOpen(true)} disabled={!classId}>
               <Plus className="h-4 w-4" /> Yeni Sınav
             </Button>
@@ -463,6 +536,179 @@ function StaffExamsView() {
           ))}
         </div>
       )}
+
+      <Modal
+        open={genOpen}
+        onClose={() => setGenOpen(false)}
+        title="Kelime Havuzundan Sınav Üret"
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={handleGenerateFromVocab} className="space-y-3.5">
+          {genError && <Alert>{genError}</Alert>}
+          <div>
+            <label className={labelClass}>Sınav Başlığı (isteğe bağlı)</label>
+            <input
+              className={inputClass}
+              placeholder="Boş bırakırsanız otomatik oluşturulur"
+              value={genTitle}
+              onChange={(e) => setGenTitle(e.target.value)}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className={labelClass}>Soru Kaynağı</label>
+              <select
+                className={inputClass}
+                value={genSourceType}
+                onChange={(e) => setGenSourceType(e.target.value as ArenaSourceType)}
+              >
+                <option value="Global">Global Havuz</option>
+                <option value="TenantSet">Kurum Kelime Seti</option>
+                <option value="Mixed">Karma (Global + Kurum)</option>
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>Soru Türü</label>
+              <select
+                className={inputClass}
+                value={genQuestionType}
+                onChange={(e) => setGenQuestionType(e.target.value as VocabQuestionType)}
+              >
+                <option value="TargetToTr">Hedef Dil → Türkçe</option>
+                <option value="TrToTarget">Türkçe → Hedef Dil</option>
+                <option value="Cloze">Boşluk Doldurma</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className={labelClass}>Dil</label>
+              <select
+                className={inputClass}
+                value={genLanguage}
+                onChange={(e) => setGenLanguage(e.target.value as TargetLang)}
+              >
+                {TARGET_LANGS.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label} ({l.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>Seviye</label>
+              <select
+                className={inputClass}
+                value={genLevel}
+                onChange={(e) => setGenLevel(e.target.value)}
+              >
+                {['A1', 'A2', 'B1', 'B2', 'C1', 'C2'].map((lv) => (
+                  <option key={lv} value={lv}>
+                    {lv}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>Ünite (opsiyonel)</label>
+              <input
+                type="number"
+                min={1}
+                className={inputClass}
+                placeholder="Tümü"
+                value={genUnitNo}
+                onChange={(e) => setGenUnitNo(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {(genSourceType === 'TenantSet' || genSourceType === 'Mixed') && (
+            <div>
+              <label className={labelClass}>
+                Kelime Seti {genSourceType === 'TenantSet' ? '(gerekli)' : '(isteğe bağlı)'}
+              </label>
+              <select
+                className={inputClass}
+                required={genSourceType === 'TenantSet'}
+                value={genWordSetId}
+                onChange={(e) => setGenWordSetId(e.target.value)}
+              >
+                <option value="">
+                  {wordSets.length === 0 ? 'Bu dilde kurum seti bulunamadı' : 'Set seçin...'}
+                </option>
+                {wordSets.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.name} ({ws.level} • Ü{ws.unitNo} • {ws.wordCount} kelime)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className={labelClass}>Soru Sayısı</label>
+              <select
+                className={inputClass}
+                value={genQuestionCount}
+                onChange={(e) => setGenQuestionCount(Number(e.target.value))}
+              >
+                {[5, 10, 15, 20].map((n) => (
+                  <option key={n} value={n}>
+                    {n} Soru
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>Şık Sayısı</label>
+              <select
+                className={inputClass}
+                value={genOptionCount}
+                onChange={(e) => setGenOptionCount(Number(e.target.value))}
+              >
+                {[2, 3, 4, 5].map((n) => (
+                  <option key={n} value={n}>
+                    {n} Şık
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>Soru Puanı</label>
+              <input
+                type="number"
+                min={1}
+                required
+                className={inputClass}
+                value={genPoints}
+                onChange={(e) => setGenPoints(Number(e.target.value))}
+              />
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 pt-1 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              checked={genPublish}
+              onChange={(e) => setGenPublish(e.target.checked)}
+            />
+            Oluşturulur oluşturulmaz yayınla
+          </label>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setGenOpen(false)}>
+              İptal
+            </Button>
+            <Button type="submit" loading={saving}>
+              <Sparkles className="h-4 w-4" /> Sınav Üret
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Yeni Sınav Oluştur">
         <form onSubmit={handleCreateExam} className="space-y-3">

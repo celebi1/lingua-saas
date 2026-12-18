@@ -50,7 +50,9 @@ class ApiClient {
       InterceptorsWrapper(
         onRequest: (options, handler) async {
           final isAuthEndpoint = options.path.startsWith('/auth/login') ||
-              options.path.startsWith('/auth/refresh');
+              options.path.startsWith('/auth/refresh') ||
+              options.path.startsWith('/auth/forgot-password') ||
+              options.path.startsWith('/auth/reset-password');
           if (!isAuthEndpoint) {
             final token = await storage.readAccess();
             if (token != null && token.isNotEmpty) {
@@ -64,7 +66,9 @@ class ApiClient {
           final req = err.requestOptions;
           final isAuthEndpoint = req.path.startsWith('/auth/login') ||
               req.path.startsWith('/auth/refresh') ||
-              req.path.startsWith('/auth/logout');
+              req.path.startsWith('/auth/logout') ||
+              req.path.startsWith('/auth/forgot-password') ||
+              req.path.startsWith('/auth/reset-password');
           final alreadyRetried = req.extra['_retried'] == true;
 
           if (status == 401 && !isAuthEndpoint && !alreadyRetried) {

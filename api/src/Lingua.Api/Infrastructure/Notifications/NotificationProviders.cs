@@ -9,6 +9,7 @@ using Google.Apis.Auth.OAuth2;
 using Lingua.Api.Common;
 using Lingua.Api.Data;
 using Lingua.Api.Modules.Communication;
+using Lingua.Api.Modules.Settings;
 using Microsoft.EntityFrameworkCore;
 
 namespace Lingua.Api.Infrastructure.Notifications;
@@ -226,11 +227,61 @@ public class NotificationDispatcher(
 
         var payloadJson = JsonSerializer.Serialize(new { req.Type, req.Title, req.Body, req.Data });
 
-        if (req.SendPush) await SendPushAsync(req, payloadJson, ct);
-        if (req.SendEmail && !string.IsNullOrWhiteSpace(user.Email)) await SendEmailAsync(req, user.Email, payloadJson, ct);
-        if (req.SendSms && !string.IsNullOrWhiteSpace(user.Phone)) await SendSmsAsync(req, user.Phone!, payloadJson, ct);
+        if (req.SendPush && user.PushOptIn) await SendPushAsync(req, payloadJson, ct);
+        if (req.SendEmail && user.EmailOptIn && !string.IsNullOrWhiteSpace(user.Email)) await SendEmailAsync(req, user.Email, payloadJson, ct);
+        if (req.SendSms) await SendSmsWithPolicyAsync(req, user.Phone, user.SmsOptIn, payloadJson, ct);
 
         await db.SaveChangesAsync(ct);
+    }
+
+    private async Task SendSmsWithPolicyAsync(NotificationDispatchRequest req, string? phone, bool smsOptIn, string payloadJson, CancellationToken ct)
+    {
+        var notifCfg = await db.TenantNotificationSettings.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.TenantId == req.TenantId, ct);
+        var eventAllowed = notifCfg is null || req.Type switch
+        {
+            "AttendanceAlert" => notifCfg.AutoSmsOnAbsence,
+            "InstallmentReminder" => notifCfg.AutoSmsOnPaymentDue,
+            "ExamResult" => notifCfg.AutoSmsOnExamResult,
+            "MakeupScheduled" => notifCfg.AutoSmsOnMakeupLesson,
+            _ => true
+        };
+
+        if (notifCfg is not null && (!notifCfg.SmsEnabled || !eventAllowed))
+        {
+            db.SmsLogs.Add(new SmsLog
+            {
+                TenantId = req.TenantId, UserId = req.UserId, PhoneNumber = phone ?? "-", EventType = req.Type,
+                MessageBody = req.Body, Status = SmsLogStatus.SkippedOptOut,
+                ProviderResponse = !notifCfg.SmsEnabled ? "Kurum SMS gönderimi kapalı." : $"Olay kuralı kapalı ({req.Type})."
+            });
+            return;
+        }
+
+        if (!smsOptIn || string.IsNullOrWhiteSpace(phone))
+        {
+            db.SmsLogs.Add(new SmsLog
+            {
+                TenantId = req.TenantId, UserId = req.UserId, PhoneNumber = phone ?? "-", EventType = req.Type,
+                MessageBody = req.Body, Status = SmsLogStatus.SkippedOptOut,
+                ProviderResponse = !smsOptIn ? "Kullanıcı SMS izni kapalı." : "Telefon numarası yok."
+            });
+            Log(req, "Sms", "Policy", phone ?? "-", "Skipped", "Opt-out veya telefon yok.", payloadJson);
+            return;
+        }
+
+        // If TenantNotificationSettings is configured with Mock, log directly as Sent (Mock).
+        if (notifCfg is not null && notifCfg.SmsProvider == TenantSmsProvider.Mock)
+        {
+            db.SmsLogs.Add(new SmsLog
+            {
+                TenantId = req.TenantId, UserId = req.UserId, PhoneNumber = phone.Trim(), EventType = req.Type,
+                MessageBody = $"{req.Title}: {req.Body}", Status = SmsLogStatus.Sent, ProviderResponse = "Sent (Mock)"
+            });
+            Log(req, "Sms", "Mock", phone.Trim(), "Sent", "Sent (Mock)", payloadJson);
+            return;
+        }
+
+        await SendSmsAsync(req, phone, payloadJson, ct);
     }
 
     private async Task SendPushAsync(NotificationDispatchRequest req, string payloadJson, CancellationToken ct)
@@ -274,8 +325,21 @@ public class NotificationDispatcher(
     private async Task SendSmsAsync(NotificationDispatchRequest req, string phone, string payloadJson, CancellationToken ct)
     {
         var tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Id == req.TenantId, ct);
+        // Prefer TenantNotificationSettings credentials (Netgsm/IletiMerkezi) when set, then Tenant.SmsSettingsJson, then system Sms:*.
+        var notifCfg = await db.TenantNotificationSettings.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.TenantId == req.TenantId, ct);
         SmsConfig? tenantCfg = null;
-        if (!string.IsNullOrWhiteSpace(tenant?.SmsSettingsJson))
+        if (notifCfg is not null && notifCfg.SmsProvider != TenantSmsProvider.Mock)
+        {
+            var dec = SecretBox.Decrypt(notifCfg.SmsPasswordEncrypted, cfg) ?? "";
+            tenantCfg = new SmsConfig
+            {
+                Provider = notifCfg.SmsProvider.ToString(),
+                UserCode = notifCfg.SmsUsername ?? "", Password = dec,
+                ApiKey = notifCfg.SmsUsername ?? "", ApiHash = dec,
+                Sender = notifCfg.SmsSenderHeader ?? ""
+            };
+        }
+        else if (!string.IsNullOrWhiteSpace(tenant?.SmsSettingsJson))
         {
             try { tenantCfg = JsonSerializer.Deserialize<SmsConfig>(tenant.SmsSettingsJson, JsonOpts); }
             catch { /* invalid tenant json -> ignore and fall back to system */ }
@@ -329,6 +393,13 @@ public class NotificationDispatcher(
                 tenant.SmsCredit = Math.Max(0, tenant.SmsCredit - 1);
                 tenant.UsedSmsThisMonth++;
             }
+            db.SmsLogs.Add(new SmsLog
+            {
+                TenantId = req.TenantId, UserId = req.UserId, PhoneNumber = phone.Trim(), EventType = req.Type,
+                MessageBody = $"{req.Title}: {req.Body}",
+                Status = outcome.Status == "Sent" ? SmsLogStatus.Sent : SmsLogStatus.Failed,
+                ProviderResponse = outcome.Error ?? outcome.Status
+            });
             Log(req, "Sms", outcome.Provider, phone, outcome.Status, outcome.Error, payloadJson);
         }
         catch (Exception ex)

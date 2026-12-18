@@ -47,6 +47,9 @@ public class ClassesController(ClassService svc, HomeworkService homework) : Con
     [HttpPost, Authorize(Roles = $"{Roles.Director},{Roles.Teacher}")]
     public async Task<IActionResult> Create(CreateClassDto dto) => Ok(await svc.CreateAsync(dto));
 
+    [HttpPut("{classId:guid}"), Authorize(Roles = $"{Roles.Director},{Roles.Teacher}")]
+    public async Task<IActionResult> Update(Guid classId, CreateClassDto dto) => Ok(await svc.UpdateAsync(classId, dto));
+
     [HttpGet("{classId:guid}/students"), Authorize(Roles = $"{Roles.Director},{Roles.Teacher}")]
     public async Task<IActionResult> Students(Guid classId) => Ok(await svc.ListStudentsAsync(classId));
 

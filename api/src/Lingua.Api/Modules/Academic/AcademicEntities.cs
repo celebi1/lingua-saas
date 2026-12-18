@@ -8,14 +8,18 @@ public class Language : TenantEntity
 {
     public TargetLang Code { get; set; }
     public string Name { get; set; } = "";
+    public bool IsActive { get; set; } = true;
+    public int SortOrder { get; set; }
     public List<Level> Levels { get; set; } = [];
 }
 
 public class Level : TenantEntity
 {
     public Guid LanguageId { get; set; }
+    public string Code { get; set; } = "";
     public string Name { get; set; } = "";
     public int OrderNo { get; set; }
+    public bool IsActive { get; set; } = true;
     public List<Unit> Units { get; set; } = [];
 }
 

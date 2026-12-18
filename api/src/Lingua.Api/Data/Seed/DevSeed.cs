@@ -2,6 +2,7 @@ using Lingua.Api.Common;
 using Lingua.Api.Modules.Academic;
 using Lingua.Api.Modules.Auth;
 using Lingua.Api.Modules.Communication;
+using Lingua.Api.Modules.Settings;
 using Lingua.Api.Modules.Tenants;
 using Microsoft.EntityFrameworkCore;
 
@@ -54,5 +55,6 @@ public static class DevSeed
         db.ClassChatSettings.Add(new ClassChatSettings { ClassId = DemoClassId });
         db.ClassStudents.Add(new ClassStudent { ClassId = DemoClassId, StudentId = student.Id });
         await db.SaveChangesAsync();
+        await DefaultLanguageSeeder.EnsureForTenantAsync(db, DemoTenantId);
     }
 }

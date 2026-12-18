@@ -4,6 +4,7 @@ using Lingua.Api.Common;
 using Lingua.Api.Data;
 using Lingua.Api.Modules.Auth;
 using Lingua.Api.Modules.Exams.Storage;
+using Lingua.Api.Modules.Settings;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -88,6 +89,7 @@ public partial class TenantService(AppDbContext db, ITenantContext tenantCtx, IF
             db.Users.Add(dir);
         }
         await db.SaveChangesAsync();
+        await DefaultLanguageSeeder.EnsureForTenantAsync(db, t.Id);
         return (await ListAsync()).First(x => x.Id == t.Id);
     }
 

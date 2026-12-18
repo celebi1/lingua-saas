@@ -55,7 +55,7 @@ function QuotaBar({ label, used, max }: { label: string; used: number | null; ma
   );
 }
 
-export function BrandingPage() {
+export function BrandingPage({ embedded = false }: { embedded?: boolean }) {
   const { branding, fetchBranding, setBranding } = useBrandingStore();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -148,10 +148,12 @@ export function BrandingPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Marka & Logo"
-        subtitle="Kurum logonuzu, ana tema renginizi özelleştirin ve paket kullanımınızı görüntüleyin"
-      />
+      {!embedded && (
+        <PageHeader
+          title="Marka & Logo"
+          subtitle="Kurum logonuzu, ana tema renginizi özelleştirin ve paket kullanımınızı görüntüleyin"
+        />
+      )}
 
       {error && <Alert className="mb-4">{error}</Alert>}
       {success && <Alert tone="emerald" className="mb-4">{success}</Alert>}

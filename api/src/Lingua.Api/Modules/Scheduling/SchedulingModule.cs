@@ -50,6 +50,7 @@ public record CreateRoomDto([Required, MaxLength(100)] string Name, [Range(1, 50
 public record RoomDto(Guid Id, string Name, int Capacity);
 
 public record CreateScheduleSlotDto([Required] Guid ClassId, [Required] Guid TeacherId, [Required] Guid RoomId, DayOfWeek DayOfWeek, [Required] string StartTime, [Required] string EndTime);
+public record BulkCreateScheduleSlotsDto([Required] Guid ClassId, [Required] Guid TeacherId, [Required] Guid RoomId, [Required, MinLength(1)] List<DayOfWeek> Days, [Required] string StartTime, [Required] string EndTime);
 public record ScheduleSlotDto(Guid Id, Guid ClassId, string ClassName, Guid TeacherId, string TeacherName, Guid RoomId, string RoomName, DayOfWeek DayOfWeek, string StartTime, string EndTime);
 
 public record AbsenceCandidateDto(Guid AttendanceRecordId, Guid StudentId, string StudentName, Guid ClassId, string ClassName, DateTime LessonAtUtc, bool HasMakeup);
@@ -115,9 +116,26 @@ public class SchedulingService(AppDbContext db, ITenantContext tenant, ClassAcce
                           join u in db.Users on s.TeacherId equals u.Id
                           join rm in db.ClassroomRooms on s.RoomId equals rm.Id
                           orderby s.DayOfWeek, s.StartTime
-                          select new ScheduleSlotDto(s.Id, s.ClassId, cls.Name, s.TeacherId, u.FullName, s.RoomId, rm.Name,
-                              s.DayOfWeek, s.StartTime.ToString("HH:mm"), s.EndTime.ToString("HH:mm"))).ToListAsync();
-        return rows;
+                          select new { s.Id, s.ClassId, ClassName = cls.Name, s.TeacherId, TeacherName = u.FullName, s.RoomId, RoomName = rm.Name, s.DayOfWeek, s.StartTime, s.EndTime }).ToListAsync();
+        return rows.Select(r => new ScheduleSlotDto(r.Id, r.ClassId, r.ClassName, r.TeacherId, r.TeacherName, r.RoomId, r.RoomName,
+            r.DayOfWeek, r.StartTime.ToString("HH:mm"), r.EndTime.ToString("HH:mm"))).ToList();
+    }
+
+    private static string DayTr(DayOfWeek d) => d switch
+    {
+        DayOfWeek.Monday => "Pazartesi", DayOfWeek.Tuesday => "Salı", DayOfWeek.Wednesday => "Çarşamba",
+        DayOfWeek.Thursday => "Perşembe", DayOfWeek.Friday => "Cuma", DayOfWeek.Saturday => "Cumartesi", _ => "Pazar"
+    };
+
+    private async Task EnsureNoConflictAsync(DayOfWeek day, TimeOnly start, TimeOnly end, Guid classId, string className, Guid teacherId, string teacherName, Guid roomId, string roomName, Guid? ignoreId = null)
+    {
+        var baseQ = db.ScheduleSlots.Where(s => s.DayOfWeek == day && s.StartTime < end && s.EndTime > start && (ignoreId == null || s.Id != ignoreId));
+        if (await baseQ.AnyAsync(s => s.TeacherId == teacherId))
+            throw AppException.Conflict($"{DayTr(day)} {start:HH:mm}-{end:HH:mm}: {teacherName} için başka bir ders çakışması var.");
+        if (await baseQ.AnyAsync(s => s.RoomId == roomId))
+            throw AppException.Conflict($"{DayTr(day)} {start:HH:mm}-{end:HH:mm}: {roomName} dersliği başka bir sınıf tarafından kullanılıyor.");
+        if (await baseQ.AnyAsync(s => s.ClassId == classId))
+            throw AppException.Conflict($"{DayTr(day)} {start:HH:mm}-{end:HH:mm}: {className} sınıfının başka bir dersi var.");
     }
 
     public async Task<ScheduleSlotDto> CreateSlotAsync(CreateScheduleSlotDto dto)
@@ -130,16 +148,48 @@ public class SchedulingService(AppDbContext db, ITenantContext tenant, ClassAcce
         var teacher = await db.Users.FirstOrDefaultAsync(u => u.Id == dto.TeacherId && u.Role == Roles.Teacher) ?? throw AppException.NotFound("Öğretmen");
         var room = await db.ClassroomRooms.FirstOrDefaultAsync(r => r.Id == dto.RoomId) ?? throw AppException.NotFound("Derslik");
 
-        // Conflict checks (409 Conflict)
-        if (await db.ScheduleSlots.AnyAsync(s => s.DayOfWeek == dto.DayOfWeek && s.TeacherId == dto.TeacherId && s.StartTime < end && s.EndTime > start))
-            throw AppException.Conflict($"{teacher.FullName} için seçilen saat aralığında başka bir ders çakışması var.");
-        if (await db.ScheduleSlots.AnyAsync(s => s.DayOfWeek == dto.DayOfWeek && s.RoomId == dto.RoomId && s.StartTime < end && s.EndTime > start))
-            throw AppException.Conflict($"{room.Name} dersliği seçilen saat aralığında başka bir sınıf tarafından kullanılıyor.");
-        if (await db.ScheduleSlots.AnyAsync(s => s.DayOfWeek == dto.DayOfWeek && s.ClassId == dto.ClassId && s.StartTime < end && s.EndTime > start))
-            throw AppException.Conflict($"{cls.Name} sınıfının seçilen saat aralığında başka bir dersi var.");
+        await EnsureNoConflictAsync(dto.DayOfWeek, start, end, cls.Id, cls.Name, teacher.Id, teacher.FullName, room.Id, room.Name);
 
         var e = new ScheduleSlot { ClassId = cls.Id, TeacherId = teacher.Id, RoomId = room.Id, DayOfWeek = dto.DayOfWeek, StartTime = start, EndTime = end };
         db.ScheduleSlots.Add(e);
+        await db.SaveChangesAsync();
+        return new(e.Id, cls.Id, cls.Name, teacher.Id, teacher.FullName, room.Id, room.Name, e.DayOfWeek, start.ToString("HH:mm"), end.ToString("HH:mm"));
+    }
+
+    public async Task<List<ScheduleSlotDto>> BulkCreateSlotsAsync(BulkCreateScheduleSlotsDto dto)
+    {
+        if (!TimeOnly.TryParseExact(dto.StartTime.Trim(), "HH:mm", out var start)
+            || !TimeOnly.TryParseExact(dto.EndTime.Trim(), "HH:mm", out var end) || end <= start)
+            throw AppException.BadRequest("Saatler HH:mm biçiminde olmalı ve bitiş başlangıçtan sonra olmalıdır.");
+
+        var cls = await db.Classes.FirstOrDefaultAsync(c => c.Id == dto.ClassId) ?? throw AppException.NotFound("Sınıf");
+        var teacher = await db.Users.FirstOrDefaultAsync(u => u.Id == dto.TeacherId && u.Role == Roles.Teacher) ?? throw AppException.NotFound("Öğretmen");
+        var room = await db.ClassroomRooms.FirstOrDefaultAsync(r => r.Id == dto.RoomId) ?? throw AppException.NotFound("Derslik");
+
+        var days = dto.Days.Distinct().ToList();
+        foreach (var day in days)
+            await EnsureNoConflictAsync(day, start, end, cls.Id, cls.Name, teacher.Id, teacher.FullName, room.Id, room.Name);
+
+        var created = days.Select(day => new ScheduleSlot { ClassId = cls.Id, TeacherId = teacher.Id, RoomId = room.Id, DayOfWeek = day, StartTime = start, EndTime = end }).ToList();
+        db.ScheduleSlots.AddRange(created);
+        await db.SaveChangesAsync();
+        return created.Select(e => new ScheduleSlotDto(e.Id, cls.Id, cls.Name, teacher.Id, teacher.FullName, room.Id, room.Name, e.DayOfWeek, start.ToString("HH:mm"), end.ToString("HH:mm"))).ToList();
+    }
+
+    public async Task<ScheduleSlotDto> UpdateSlotAsync(Guid id, CreateScheduleSlotDto dto)
+    {
+        var e = await db.ScheduleSlots.FirstOrDefaultAsync(x => x.Id == id) ?? throw AppException.NotFound("Ders dilimi");
+        if (!TimeOnly.TryParseExact(dto.StartTime.Trim(), "HH:mm", out var start)
+            || !TimeOnly.TryParseExact(dto.EndTime.Trim(), "HH:mm", out var end) || end <= start)
+            throw AppException.BadRequest("Saatler HH:mm biçiminde olmalı ve bitiş başlangıçtan sonra olmalıdır.");
+
+        var cls = await db.Classes.FirstOrDefaultAsync(c => c.Id == dto.ClassId) ?? throw AppException.NotFound("Sınıf");
+        var teacher = await db.Users.FirstOrDefaultAsync(u => u.Id == dto.TeacherId && u.Role == Roles.Teacher) ?? throw AppException.NotFound("Öğretmen");
+        var room = await db.ClassroomRooms.FirstOrDefaultAsync(r => r.Id == dto.RoomId) ?? throw AppException.NotFound("Derslik");
+
+        await EnsureNoConflictAsync(dto.DayOfWeek, start, end, cls.Id, cls.Name, teacher.Id, teacher.FullName, room.Id, room.Name, ignoreId: id);
+
+        e.ClassId = cls.Id; e.TeacherId = teacher.Id; e.RoomId = room.Id; e.DayOfWeek = dto.DayOfWeek; e.StartTime = start; e.EndTime = end;
         await db.SaveChangesAsync();
         return new(e.Id, cls.Id, cls.Name, teacher.Id, teacher.FullName, room.Id, room.Name, e.DayOfWeek, start.ToString("HH:mm"), end.ToString("HH:mm"));
     }
@@ -216,7 +266,7 @@ public class SchedulingService(AppDbContext db, ITenantContext tenant, ClassAcce
         foreach (var n in notifs)
         {
             await dispatcher.DispatchAsync(new NotificationDispatchRequest(
-                tid, n.UserId, n.Id, n.Type, title, body, new() { ["route"] = "schedule" }, SendEmail: true, SendPush: true));
+                tid, n.UserId, n.Id, n.Type, title, body, new() { ["route"] = "schedule" }, SendSms: true, SendEmail: true, SendPush: true));
         }
 
         return (await MapMakeupsAsync([e])).First();
@@ -259,6 +309,8 @@ public class SchedulingController(SchedulingService svc) : ControllerBase
 
     [HttpGet("slots")] public async Task<IActionResult> Slots([FromQuery] Guid? classId, [FromQuery] Guid? teacherId, [FromQuery] Guid? roomId) => Ok(await svc.ListSlotsAsync(classId, teacherId, roomId));
     [HttpPost("slots"), Authorize(Roles = Roles.Director)] public async Task<IActionResult> CreateSlot(CreateScheduleSlotDto dto) => Ok(await svc.CreateSlotAsync(dto));
+    [HttpPost("slots/bulk"), Authorize(Roles = Roles.Director)] public async Task<IActionResult> BulkCreateSlots(BulkCreateScheduleSlotsDto dto) => Ok(await svc.BulkCreateSlotsAsync(dto));
+    [HttpPut("slots/{id:guid}"), Authorize(Roles = Roles.Director)] public async Task<IActionResult> UpdateSlot(Guid id, CreateScheduleSlotDto dto) => Ok(await svc.UpdateSlotAsync(id, dto));
     [HttpDelete("slots/{id:guid}"), Authorize(Roles = Roles.Director)] public async Task<IActionResult> DeleteSlot(Guid id) { await svc.DeleteSlotAsync(id); return NoContent(); }
 
     [HttpGet("absences"), Authorize(Roles = Staff)] public async Task<IActionResult> Absences([FromQuery] Guid? classId) => Ok(await svc.ListAbsencesAsync(classId));

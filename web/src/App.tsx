@@ -8,12 +8,14 @@ import { ParentDashboard, StudentDashboard, TeacherDashboard } from './features/
 import { TenantsPage } from './features/tenants/TenantsPage';
 import { GlobalPoolPage } from './features/tenants/GlobalPoolPage';
 import { BrandingPage } from './features/tenants/BrandingPage';
+import { SettingsPage } from './features/settings/SettingsPage';
 import { ClassesPage, DirectorDashboard, ReportsPage, UsersPage } from './features/tenants/DirectorPages';
 import { AttendancePage } from './features/attendance/AttendancePage';
 import { CurriculumPage } from './features/curriculum/CurriculumPage';
 import { ExamsPage } from './features/exams/ExamsPage';
 import { GamesPage } from './features/games/GamesPage';
 import { LiveArenaPage } from './features/games/LiveArenaPage';
+import { WordPoolPage } from './features/games/WordPoolPage';
 import { ChatPage } from './features/chat/ChatPage';
 import { AppointmentsPage } from './features/appointments/AppointmentsPage';
 import { FinancePage } from './features/finance/FinancePage';
@@ -76,6 +78,7 @@ export default function App() {
               <Route path="/director/reports" element={<ReportsPage />} />
               <Route path="/director/crm" element={<CrmPage />} />
               <Route path="/director/branding" element={<BrandingPage />} />
+              <Route path="/director/settings" element={<SettingsPage />} />
             </Route>
 
             {/* Role Dashboards */}
@@ -98,6 +101,9 @@ export default function App() {
             </Route>
             <Route element={<ProtectedRoute allowedRoles={['Director', 'Parent']} />}>
               <Route path="/finance" element={<FinancePage />} />
+            </Route>
+            <Route element={<ProtectedRoute allowedRoles={['Director', 'Teacher']} />}>
+              <Route path="/word-pool" element={<WordPoolPage />} />
             </Route>
             <Route element={<ProtectedRoute allowedRoles={['Director', 'Teacher', 'Parent']} />}>
               <Route path="/attendance" element={<AttendancePage />} />

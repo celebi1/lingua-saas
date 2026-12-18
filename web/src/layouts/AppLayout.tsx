@@ -4,6 +4,7 @@ import {
   Award,
   BarChart3,
   Bell,
+  BookMarked,
   BookOpen,
   Building2,
   CalendarClock,
@@ -13,13 +14,16 @@ import {
   FileText,
   Gamepad2,
   Globe2,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   MessageSquare,
   Palette,
   School,
+  Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   UserPlus,
   Users,
@@ -32,6 +36,8 @@ import { ROLE_LABELS, type NotificationDto, type Role } from '../api/types';
 import { useAuthStore } from '../store/authStore';
 import { useBrandingStore } from '../store/brandingStore';
 import { Badge, formatDateTime } from '../components/Ui';
+import { ChangePasswordModal } from '../components/ChangePasswordModal';
+import { PreferencesModal } from '../components/PreferencesModal';
 
 interface NavItem {
   to: string;
@@ -59,11 +65,13 @@ function getNavItems(role: Role): NavItem[] {
         { to: '/certificates', label: 'Sertifikalar', icon: <Award className="h-4 w-4" /> },
         { to: '/director/reports', label: 'Yoklama & Sınav Raporları', icon: <BarChart3 className="h-4 w-4" /> },
         { to: '/ai-import', label: 'AI / Excel Aktarım', icon: <Sparkles className="h-4 w-4" /> },
+        { to: '/word-pool', label: 'Kelime Havuzu', icon: <BookMarked className="h-4 w-4" /> },
         { to: '/arena', label: 'Canlı Arena', icon: <Zap className="h-4 w-4" /> },
         { to: '/chat', label: 'Sınıf Sohbetleri', icon: <MessageSquare className="h-4 w-4" /> },
         { to: '/appointments', label: 'Randevular', icon: <CalendarClock className="h-4 w-4" /> },
         { to: '/director/compliance', label: 'Denetim & KVKK', icon: <ShieldCheck className="h-4 w-4" /> },
         { to: '/director/branding', label: 'Marka & Logo', icon: <Palette className="h-4 w-4" /> },
+        { to: '/director/settings', label: 'Kurum Ayarları', icon: <Settings className="h-4 w-4" /> },
       ];
     case 'Teacher':
       return [
@@ -73,6 +81,7 @@ function getNavItems(role: Role): NavItem[] {
         { to: '/curriculum', label: 'Müfredat & Ödev', icon: <BookOpen className="h-4 w-4" /> },
         { to: '/exams', label: 'Sınavlar', icon: <FileText className="h-4 w-4" /> },
         { to: '/games', label: 'Oyunlar & Analiz', icon: <Gamepad2 className="h-4 w-4" /> },
+        { to: '/word-pool', label: 'Kelime Havuzu', icon: <BookMarked className="h-4 w-4" /> },
         { to: '/arena', label: 'Canlı Arena', icon: <Zap className="h-4 w-4" /> },
         { to: '/ai-import', label: 'AI / Excel Aktarım', icon: <Sparkles className="h-4 w-4" /> },
         { to: '/chat', label: 'Sınıf Sohbeti', icon: <MessageSquare className="h-4 w-4" /> },
@@ -109,6 +118,8 @@ export function AppLayout() {
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [changePwdOpen, setChangePwdOpen] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationDto[]>([]);
 
   const isSuperAdmin = user?.role === 'SuperAdmin';
@@ -349,6 +360,28 @@ export function AppLayout() {
               {ROLE_LABELS[user.role]}
             </Badge>
 
+            {!isSuperAdmin && (
+              <button
+                type="button"
+                onClick={() => setPrefsOpen(true)}
+                title="Bildirim Tercihleri"
+                aria-label="Bildirim Tercihleri"
+                className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"
+              >
+                <SlidersHorizontal className="h-5 w-5" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setChangePwdOpen(true)}
+              title="Şifre Değiştir"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Şifre Değiştir</span>
+            </button>
+
             <button
               type="button"
               onClick={() => void handleLogout()}
@@ -364,6 +397,11 @@ export function AppLayout() {
           <Outlet />
         </main>
       </div>
+
+      <ChangePasswordModal open={changePwdOpen} onClose={() => setChangePwdOpen(false)} />
+      {!isSuperAdmin && (
+        <PreferencesModal open={prefsOpen} onClose={() => setPrefsOpen(false)} />
+      )}
     </div>
   );
 }

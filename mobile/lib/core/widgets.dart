@@ -1,14 +1,17 @@
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:go_router/go_router.dart';
 import 'package:just_audio/just_audio.dart';
 
+import 'api_client.dart';
 import 'auth_provider.dart';
 import 'config.dart';
+import 'models.dart';
 import 'theme.dart';
 
 class DirectionalLanguageText extends StatelessWidget {
@@ -393,6 +396,10 @@ class AppBarActions extends ConsumerWidget {
     );
     final isTeacher = role == 'Teacher';
     final isStudentOrParent = role == 'Student' || role == 'Parent';
+    final canEditPreferences = role == 'Student' ||
+        role == 'Parent' ||
+        role == 'Teacher' ||
+        role == 'Director';
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -420,6 +427,17 @@ class AppBarActions extends ConsumerWidget {
                 isDark ? ThemeMode.light : ThemeMode.dark;
           },
         ),
+        if (canEditPreferences)
+          IconButton(
+            tooltip: 'Bildirim Tercihleri',
+            icon: const Icon(Icons.tune_rounded),
+            onPressed: () => showPreferencesDialog(context, ref),
+          ),
+        IconButton(
+          tooltip: 'Şifre Değiştir',
+          icon: const Icon(Icons.key_rounded),
+          onPressed: () => showChangePasswordDialog(context, ref),
+        ),
         IconButton(
           tooltip: 'Çıkış Yap',
           icon: const Icon(Icons.logout_rounded),
@@ -445,6 +463,370 @@ class AppBarActions extends ConsumerWidget {
               await ref.read(authProvider.notifier).logout();
             }
           },
+        ),
+      ],
+    );
+  }
+}
+
+Future<void> showPreferencesDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final user = ref.read(authProvider).user;
+  if (user == null) return;
+  final dio = ref.read(dioProvider);
+  final notifier = ref.read(authProvider.notifier);
+  final updated = await showDialog<UserModel>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _PreferencesDialog(dio: dio, user: user),
+  );
+  if (updated != null) {
+    notifier.updateUser(updated);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Bildirim tercihleri kaydedildi.')),
+      );
+    }
+  }
+}
+
+class _PreferencesDialog extends StatefulWidget {
+  final Dio dio;
+  final UserModel user;
+
+  const _PreferencesDialog({required this.dio, required this.user});
+
+  @override
+  State<_PreferencesDialog> createState() => _PreferencesDialogState();
+}
+
+class _PreferencesDialogState extends State<_PreferencesDialog> {
+  late final TextEditingController _phoneCtrl;
+  late bool _smsOptIn;
+  late bool _emailOptIn;
+  late bool _pushOptIn;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _phoneCtrl = TextEditingController(text: widget.user.phone ?? '');
+    _smsOptIn = widget.user.smsOptIn;
+    _emailOptIn = widget.user.emailOptIn;
+    _pushOptIn = widget.user.pushOptIn;
+  }
+
+  @override
+  void dispose() {
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    final phone = _phoneCtrl.text.trim();
+    try {
+      final res = await widget.dio.put(
+        '/auth/me/preferences',
+        data: {
+          'phoneNumber': phone.isEmpty ? null : phone,
+          'smsOptIn': _smsOptIn,
+          'emailOptIn': _emailOptIn,
+          'pushOptIn': _pushOptIn,
+        },
+      );
+      final updated = UserModel.fromJson(res.data as Map<String, dynamic>);
+      if (!mounted) return;
+      Navigator.of(context).pop(updated);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = extractError(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('Bildirim Tercihleri'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_error != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: cs.errorContainer,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(color: cs.onErrorContainer, fontSize: 13),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              TextField(
+                controller: _phoneCtrl,
+                keyboardType: TextInputType.phone,
+                textInputAction: TextInputAction.done,
+                enabled: !_submitting,
+                decoration: const InputDecoration(
+                  labelText: 'Telefon',
+                  prefixIcon: Icon(Icons.phone_outlined),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('SMS Bildirimleri'),
+                value: _smsOptIn,
+                onChanged: _submitting
+                    ? null
+                    : (v) => setState(() => _smsOptIn = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('E-posta Bildirimleri'),
+                value: _emailOptIn,
+                onChanged: _submitting
+                    ? null
+                    : (v) => setState(() => _emailOptIn = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Push Bildirimleri'),
+                value: _pushOptIn,
+                onChanged: _submitting
+                    ? null
+                    : (v) => setState(() => _pushOptIn = v),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+          child: const Text('Vazgeç'),
+        ),
+        FilledButton(
+          onPressed: _submitting ? null : _submit,
+          child: _submitting
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Kaydet'),
+        ),
+      ],
+    );
+  }
+}
+
+Future<void> showChangePasswordDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final dio = ref.read(dioProvider);
+  final changed = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _ChangePasswordDialog(dio: dio),
+  );
+  if (changed == true && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Şifreniz başarıyla değiştirildi.')),
+    );
+  }
+}
+
+class _ChangePasswordDialog extends StatefulWidget {
+  final Dio dio;
+
+  const _ChangePasswordDialog({required this.dio});
+
+  @override
+  State<_ChangePasswordDialog> createState() => _ChangePasswordDialogState();
+}
+
+class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _currentCtrl = TextEditingController();
+  final _newCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+  bool _obscureCurrent = true;
+  bool _obscureNew = true;
+  bool _obscureConfirm = true;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _currentCtrl.dispose();
+    _newCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      await widget.dio.post(
+        '/auth/change-password',
+        data: {
+          'currentPassword': _currentCtrl.text,
+          'newPassword': _newCtrl.text,
+        },
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = extractError(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('Şifre Değiştir'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_error != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: cs.errorContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _error!,
+                      style: TextStyle(color: cs.onErrorContainer, fontSize: 13),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextFormField(
+                  controller: _currentCtrl,
+                  obscureText: _obscureCurrent,
+                  textInputAction: TextInputAction.next,
+                  enabled: !_submitting,
+                  decoration: InputDecoration(
+                    labelText: 'Mevcut Şifre',
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      icon: Icon(_obscureCurrent
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined),
+                      onPressed: () =>
+                          setState(() => _obscureCurrent = !_obscureCurrent),
+                    ),
+                  ),
+                  validator: (v) {
+                    if (v == null || v.isEmpty) {
+                      return 'Mevcut şifre gerekli.';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _newCtrl,
+                  obscureText: _obscureNew,
+                  textInputAction: TextInputAction.next,
+                  enabled: !_submitting,
+                  decoration: InputDecoration(
+                    labelText: 'Yeni Şifre',
+                    prefixIcon: const Icon(Icons.lock_reset_outlined),
+                    suffixIcon: IconButton(
+                      icon: Icon(_obscureNew
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined),
+                      onPressed: () =>
+                          setState(() => _obscureNew = !_obscureNew),
+                    ),
+                  ),
+                  validator: (v) {
+                    if (v == null || v.length < 6) {
+                      return 'Yeni şifre en az 6 karakter olmalı.';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _confirmCtrl,
+                  obscureText: _obscureConfirm,
+                  textInputAction: TextInputAction.done,
+                  enabled: !_submitting,
+                  onFieldSubmitted: (_) => _submit(),
+                  decoration: InputDecoration(
+                    labelText: 'Yeni Şifre (Tekrar)',
+                    prefixIcon: const Icon(Icons.lock_reset_outlined),
+                    suffixIcon: IconButton(
+                      icon: Icon(_obscureConfirm
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined),
+                      onPressed: () =>
+                          setState(() => _obscureConfirm = !_obscureConfirm),
+                    ),
+                  ),
+                  validator: (v) {
+                    if (v != _newCtrl.text) {
+                      return 'Şifreler eşleşmiyor.';
+                    }
+                    return null;
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Vazgeç'),
+        ),
+        FilledButton(
+          onPressed: _submitting ? null : _submit,
+          child: _submitting
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Güncelle'),
         ),
       ],
     );

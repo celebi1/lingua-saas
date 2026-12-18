@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Lingua.Api.Modules.Games;
 
 public enum LiveArenaStatus { Lobby, Running, Finished }
+public enum ArenaSourceType { Global, TenantSet, Mixed }
 
 // ---------- Entities ----------
 public class LiveArenaSession : TenantEntity
@@ -21,6 +22,8 @@ public class LiveArenaSession : TenantEntity
     public TargetLang Language { get; set; }
     public string Level { get; set; } = "A1";
     public int UnitNo { get; set; } = 1;
+    public ArenaSourceType SourceType { get; set; } = ArenaSourceType.Mixed;
+    public Guid? WordSetId { get; set; }
     public int QuestionCount { get; set; } = 10;
     public int SecondsPerQuestion { get; set; } = 15;
     public LiveArenaStatus Status { get; set; } = LiveArenaStatus.Lobby;
@@ -45,7 +48,8 @@ public class LiveArenaParticipant : TenantEntity
 public record CreateArenaSessionDto(
     [Required] Guid ClassId, [MaxLength(150)] string? Title, TargetLang Language,
     [Required, MaxLength(10)] string Level, [Range(1, 1000)] int UnitNo,
-    [Range(3, 30)] int QuestionCount = 10, [Range(5, 60)] int SecondsPerQuestion = 15);
+    [Range(3, 30)] int QuestionCount = 10, [Range(5, 60)] int SecondsPerQuestion = 15,
+    ArenaSourceType SourceType = ArenaSourceType.Mixed, Guid? WordSetId = null);
 
 public record ArenaParticipantDto(Guid StudentId, string DisplayName, int TotalScore, int CorrectCount, int Streak, int Rank);
 public record ArenaSessionDto(
@@ -91,13 +95,35 @@ public class LiveArenaService(AppDbContext db, ITenantContext tenant, ClassAcces
     {
         var cls = await access.RequireManageAsync(dto.ClassId);
         var level = dto.Level.Trim().ToUpperInvariant();
-        var pool = await db.VocabularyItems
-            .Where(v => v.Language == dto.Language && v.Level == level && (v.ClassId == null || v.ClassId == dto.ClassId))
+        var allLangPool = await db.VocabularyItems
+            .Where(v => v.Language == dto.Language && (v.ClassId == null || v.ClassId == dto.ClassId))
             .ToListAsync();
-        var unitItems = pool.Where(v => v.UnitNo == dto.UnitNo).OrderBy(_ => Random.Shared.Next()).ToList();
-        if (unitItems.Count == 0) unitItems = pool.OrderBy(_ => Random.Shared.Next()).ToList();
-        if (pool.Count < 2) throw AppException.BadRequest("Canlı yarışma için bu dil/seviyede en az 2 kelime olmalıdır.");
 
+        List<VocabularyItem> sourcePool;
+        if (dto.SourceType == ArenaSourceType.Global)
+            sourcePool = allLangPool.Where(v => v.TenantId == null && v.Level == level).ToList();
+        else if (dto.SourceType == ArenaSourceType.TenantSet)
+        {
+            if (dto.WordSetId is { } wsid)
+                sourcePool = allLangPool.Where(v => v.TenantId != null && v.WordSetId == wsid).ToList();
+            else
+                sourcePool = allLangPool.Where(v => v.TenantId != null && v.Level == level).ToList();
+        }
+        else
+        {
+            sourcePool = dto.WordSetId is { } wsid
+                ? allLangPool.Where(v => (v.TenantId == null && v.Level == level) || v.WordSetId == wsid).ToList()
+                : allLangPool.Where(v => v.Level == level).ToList();
+        }
+
+        var unitItems = dto.SourceType == ArenaSourceType.TenantSet && dto.WordSetId is not null
+            ? sourcePool.OrderBy(_ => Random.Shared.Next()).ToList()
+            : sourcePool.Where(v => v.UnitNo == dto.UnitNo).OrderBy(_ => Random.Shared.Next()).ToList();
+        if (unitItems.Count == 0) unitItems = sourcePool.OrderBy(_ => Random.Shared.Next()).ToList();
+        if (unitItems.Count < 2 || allLangPool.Count < 2)
+            throw AppException.BadRequest("Canlı yarışma için seçilen kaynakta en az 2 kelime olmalıdır.");
+
+        var pool = allLangPool;
         var picked = unitItems.Take(dto.QuestionCount).ToList();
         var questions = new List<ArenaQuestion>();
         for (var i = 0; i < picked.Count; i++)
@@ -118,6 +144,7 @@ public class LiveArenaService(AppDbContext db, ITenantContext tenant, ClassAcces
             ClassId = cls.Id, HostTeacherId = tenant.RequireUserId(), JoinPin = pin,
             Title = string.IsNullOrWhiteSpace(dto.Title) ? $"{cls.Name} Canlı Yarışma" : dto.Title.Trim(),
             Language = dto.Language, Level = level, UnitNo = dto.UnitNo,
+            SourceType = dto.SourceType, WordSetId = dto.WordSetId,
             QuestionCount = questions.Count, SecondsPerQuestion = dto.SecondsPerQuestion, Status = LiveArenaStatus.Lobby
         };
         db.LiveArenaSessions.Add(session);

@@ -46,6 +46,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
     refreshListenable.notifyListeners();
   }
 
+  void updateUser(UserModel user) => _setState(AuthState.authenticated(user));
+
   Future<void> restore() async {
     final storage = _ref.read(tokenStorageProvider);
     final token = await storage.readAccess();

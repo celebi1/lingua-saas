@@ -7,15 +7,28 @@ public enum GameMode { Flashcards, MatchBlitz, SentenceBuilder, Cloze, Listening
 public enum GrammarKind { Cloze, SentenceBuilder }
 public enum GameItemKind { Vocabulary, Grammar }
 
+/// <summary>Tenant/teacher-owned custom vocabulary set.</summary>
+public class WordSet : TenantEntity
+{
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public TargetLang Language { get; set; }
+    public string Level { get; set; } = "A1";
+    public int UnitNo { get; set; } = 1;
+    public Guid CreatedBy { get; set; }
+    public List<VocabularyItem> Items { get; set; } = [];
+}
+
 /// <summary>
 /// Language-independent vocabulary pool entry.
 /// TenantId == null → Global Pool (managed by SuperAdmin, visible to every tenant).
-/// TenantId set → tenant pool; ClassId set → class-specific pool.
+/// TenantId set → tenant pool; ClassId/WordSetId set → class/set-specific pool.
 /// </summary>
 public class VocabularyItem : Entity
 {
     public Guid? TenantId { get; set; }
     public Guid? ClassId { get; set; }
+    public Guid? WordSetId { get; set; }
     public TargetLang Language { get; set; }
     /// <summary>CEFR level, e.g. A1.</summary>
     public string Level { get; set; } = "A1";

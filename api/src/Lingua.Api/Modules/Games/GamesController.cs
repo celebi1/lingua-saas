@@ -14,11 +14,30 @@ public class GamesController(GameContentService content, GameSessionService sess
 
     // ----- Content pool -----
     [HttpGet("games/vocabulary"), Authorize(Roles = $"{Editors},{Roles.Student}")]
-    public async Task<IActionResult> Vocabulary([FromQuery] TargetLang? language, [FromQuery] string? level, [FromQuery] int? unitNo, [FromQuery] Guid? classId)
-        => Ok(await content.ListVocabularyAsync(language, level, unitNo, classId));
+    public async Task<IActionResult> Vocabulary([FromQuery] TargetLang? language, [FromQuery] string? level, [FromQuery] int? unitNo, [FromQuery] Guid? classId, [FromQuery] string? scope, [FromQuery] Guid? wordSetId)
+        => Ok(await content.ListVocabularyAsync(language, level, unitNo, classId, scope, wordSetId));
 
     [HttpPost("games/vocabulary"), Authorize(Roles = Editors)]
     public async Task<IActionResult> CreateVocabulary(CreateVocabularyDto dto) => Ok(await content.CreateVocabularyAsync(dto));
+
+    [HttpPut("games/vocabulary/{id:guid}"), Authorize(Roles = Editors)]
+    public async Task<IActionResult> UpdateVocabulary(Guid id, CreateVocabularyDto dto) => Ok(await content.UpdateVocabularyAsync(id, dto));
+
+    [HttpDelete("games/vocabulary/{id:guid}"), Authorize(Roles = Editors)]
+    public async Task<IActionResult> DeleteVocabulary(Guid id) { await content.DeleteVocabularyAsync(id); return NoContent(); }
+
+    // ----- Tenant Word Sets -----
+    [HttpGet("games/word-sets"), Authorize(Roles = $"{Staff},{Roles.Student}")]
+    public async Task<IActionResult> WordSets([FromQuery] TargetLang? language) => Ok(await content.ListWordSetsAsync(language));
+
+    [HttpPost("games/word-sets"), Authorize(Roles = Staff)]
+    public async Task<IActionResult> CreateWordSet(CreateWordSetDto dto) => Ok(await content.CreateWordSetAsync(dto));
+
+    [HttpPut("games/word-sets/{id:guid}"), Authorize(Roles = Staff)]
+    public async Task<IActionResult> UpdateWordSet(Guid id, CreateWordSetDto dto) => Ok(await content.UpdateWordSetAsync(id, dto));
+
+    [HttpDelete("games/word-sets/{id:guid}"), Authorize(Roles = Staff)]
+    public async Task<IActionResult> DeleteWordSet(Guid id) { await content.DeleteWordSetAsync(id); return NoContent(); }
 
     [HttpGet("games/grammar"), Authorize(Roles = Editors)]
     public async Task<IActionResult> Grammar([FromQuery] TargetLang? language, [FromQuery] string? level, [FromQuery] int? unitNo, [FromQuery] GrammarKind? kind, [FromQuery] Guid? classId)

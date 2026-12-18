@@ -32,6 +32,9 @@ class UserModel {
   final String role;
   final String preferredLang;
   final bool isActive;
+  final bool smsOptIn;
+  final bool emailOptIn;
+  final bool pushOptIn;
 
   const UserModel({
     required this.id,
@@ -43,6 +46,9 @@ class UserModel {
     required this.role,
     required this.preferredLang,
     required this.isActive,
+    this.smsOptIn = true,
+    this.emailOptIn = true,
+    this.pushOptIn = true,
   });
 
   factory UserModel.fromJson(Map<String, dynamic> j) => UserModel(
@@ -55,6 +61,9 @@ class UserModel {
         role: j['role']?.toString() ?? '',
         preferredLang: j['preferredLang']?.toString() ?? 'tr',
         isActive: j['isActive'] as bool? ?? true,
+        smsOptIn: j['smsOptIn'] as bool? ?? true,
+        emailOptIn: j['emailOptIn'] as bool? ?? true,
+        pushOptIn: j['pushOptIn'] as bool? ?? true,
       );
 
   bool get isStaff => role == 'Teacher' || role == 'Director';
