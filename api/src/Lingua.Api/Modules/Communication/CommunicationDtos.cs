@@ -22,7 +22,7 @@ public record CreateAvailabilityDto(
     [Range(-720, 840)] int UtcOffsetMinutes, [Required, MinLength(1)] List<WeeklyWindowDto> Windows);
 
 public record SlotDto(Guid Id, Guid OwnerId, DateTime StartsAtUtc, DateTime EndsAtUtc, int SlotMinutes, bool IsBooked);
-public record AppointmentOwnerDto(Guid Id, string FullName, string Role);
+public record AppointmentOwnerDto(Guid Id, string FullName, string Role, int AvailableSlotCount = 0);
 
 public record CreateAppointmentDto([Required] Guid SlotId, [Required] Guid StudentId, [MaxLength(500)] string? Note);
 public record DecisionDto([MaxLength(500)] string? Note);

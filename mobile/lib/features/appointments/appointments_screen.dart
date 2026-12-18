@@ -219,7 +219,25 @@ class _ParentAppointmentsViewState
     );
   }
 
+  String _formatOwnerLabel(AppointmentOwnerModel o) {
+    final roleText = roleLabel(o.role);
+    final trimmed = o.fullName.trim();
+    final lower = trimmed.toLowerCase();
+    final hasRole = lower.contains('(${roleText.toLowerCase()})') ||
+        (o.role == 'Director' && lower.contains('(müdür)'));
+    final base = hasRole ? trimmed : '$trimmed ($roleText)';
+    return o.availableSlotCount > 0
+        ? '$base — ${o.availableSlotCount} müsait slot'
+        : '$base — müsait slot yok';
+  }
+
   Widget _buildBookTab() {
+    final grouped = <String, List<SlotModel>>{};
+    for (final s in _slots) {
+      final key = fmtDate(s.startsAtUtc);
+      grouped.putIfAbsent(key, () => []).add(s);
+    }
+
     return RefreshIndicator(
       onRefresh: _loadInitial,
       child: ListView(
@@ -241,12 +259,16 @@ class _ParentAppointmentsViewState
           if (_owners.isNotEmpty) ...[
             DropdownButtonFormField<String>(
               value: _selectedOwnerId,
+              isExpanded: true,
               decoration: const InputDecoration(
                   labelText: 'Öğretmen / Müdür', isDense: true),
               items: _owners
                   .map((o) => DropdownMenuItem(
                         value: o.id,
-                        child: Text('${o.fullName} (${roleLabel(o.role)})'),
+                        child: Text(
+                          _formatOwnerLabel(o),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ))
                   .toList(),
               onChanged: (v) {
@@ -259,26 +281,41 @@ class _ParentAppointmentsViewState
           Text('Müsait Saatler',
               style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          if (_slots.isEmpty)
+          if (grouped.isEmpty)
             const EmptyView(
               icon: Icons.event_busy_outlined,
-              title: 'Müsait randevu saati yok',
+              title: 'Seçili kişi için müsait slot yok',
             )
           else
-            ..._slots.map((s) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.schedule_rounded),
-                    title: Text(fmtDate(s.startsAtUtc)),
-                    subtitle: Text(
-                      '${fmtTime(s.startsAtUtc)} - ${fmtTime(s.endsAtUtc)} (${s.slotMinutes} dk)',
-                    ),
-                    trailing: FilledButton.tonal(
-                      onPressed: () => _book(s),
-                      child: const Text('Seç'),
-                    ),
+            ...grouped.entries.map((entry) {
+              return Card(
+                margin: const EdgeInsets.only(bottom: 12),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${entry.key} · ${entry.value.length} açık slot',
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: entry.value.map((s) {
+                          return ActionChip(
+                            avatar: const Icon(Icons.schedule_rounded, size: 16),
+                            label: Text(
+                              '${fmtTime(s.startsAtUtc)}–${fmtTime(s.endsAtUtc)}',
+                            ),
+                            onPressed: () => _book(s),
+                          );
+                        }).toList(),
+                      ),
+                    ],
                   ),
                 ),
               );

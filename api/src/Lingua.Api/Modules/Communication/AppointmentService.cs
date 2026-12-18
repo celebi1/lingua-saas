@@ -56,7 +56,7 @@ public class AppointmentService(AppDbContext db, ITenantContext tenant, IBackgro
     public async Task<List<SlotDto>> ListMySlotsAsync(DateTime? from, DateTime? to)
     {
         var me = tenant.RequireUserId();
-        var f = from ?? Utc.Now; var t = to ?? f.AddDays(30);
+        var f = from ?? Utc.Now; var t = to ?? f.AddDays(60);
         return await SlotsQuery(me, f, t).ToListAsync();
     }
 
@@ -72,19 +72,36 @@ public class AppointmentService(AppDbContext db, ITenantContext tenant, IBackgro
 
     // ---------------- parent: discover & request ----------------
 
-    /// <summary>People a parent may book: the Directors of the tenant and the teachers of the classes their children attend.</summary>
+    /// <summary>People a parent may book: Directors of the tenant and teachers of the classes their children attend, with open slot counts (sorted by availability).</summary>
     public async Task<List<AppointmentOwnerDto>> ListOwnersForParentAsync()
     {
         var ids = await EligibleOwnerIdsAsync();
-        return await db.Users.Where(u => ids.Contains(u.Id)).OrderBy(u => u.FullName)
-            .Select(u => new AppointmentOwnerDto(u.Id, u.FullName, u.Role)).ToListAsync();
+        if (ids.Count == 0) return [];
+        var now = Utc.Now;
+        var until = now.AddDays(60);
+
+        var openCounts = await db.AvailabilitySlots
+            .Where(s => ids.Contains(s.OwnerId) && s.StartsAtUtc >= now && s.StartsAtUtc < until
+                        && !db.Appointments.Any(a => a.SlotId == s.Id && (a.Status == AppointmentStatus.Requested || a.Status == AppointmentStatus.Approved)))
+            .GroupBy(s => s.OwnerId)
+            .Select(g => new { OwnerId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.OwnerId, x => x.Count);
+
+        var users = await db.Users.Where(u => ids.Contains(u.Id)).OrderBy(u => u.FullName)
+            .Select(u => new { u.Id, u.FullName, u.Role }).ToListAsync();
+
+        return users
+            .Select(u => new AppointmentOwnerDto(u.Id, u.FullName, u.Role, openCounts.GetValueOrDefault(u.Id)))
+            .OrderByDescending(o => o.AvailableSlotCount > 0)
+            .ThenBy(o => o.FullName)
+            .ToList();
     }
 
     public async Task<List<SlotDto>> ListFreeSlotsAsync(Guid ownerId, DateTime? from, DateTime? to)
     {
         if (!(await EligibleOwnerIdsAsync()).Contains(ownerId)) throw AppException.Forbidden("Bu kişiden randevu alamazsınız.");
         var f = from is { } x && x > Utc.Now ? x : Utc.Now;
-        var t = to ?? f.AddDays(14);
+        var t = to ?? f.AddDays(60);
         return (await SlotsQuery(ownerId, f, t).ToListAsync()).Where(s => !s.IsBooked).ToList();
     }
 
@@ -260,12 +277,16 @@ public class AppointmentService(AppDbContext db, ITenantContext tenant, IBackgro
         var me = tenant.RequireUserId();
         var children = db.ParentStudents.Where(p => p.ParentUserId == me && (studentId == null || p.StudentUserId == studentId))
             .Select(p => p.StudentUserId);
-        var teachers = await (from cs in db.ClassStudents
-                              where children.Contains(cs.StudentId)
-                              join c in db.Classes on cs.ClassId equals c.Id
-                              select c.TeacherId).Distinct().ToListAsync();
-        var directors = await db.Users.Where(u => u.Role == Roles.Director && u.TenantId == tenant.TenantId).Select(u => u.Id).ToListAsync();
-        return teachers.Concat(directors).ToHashSet();
+        var classTeachers = await (from cs in db.ClassStudents
+                                   where children.Contains(cs.StudentId)
+                                   join c in db.Classes on cs.ClassId equals c.Id
+                                   select c.TeacherId).Distinct().ToListAsync();
+        var scheduleTeachers = await (from cs in db.ClassStudents
+                                      where children.Contains(cs.StudentId)
+                                      join sl in db.ScheduleSlots on cs.ClassId equals sl.ClassId
+                                      select sl.TeacherId).Distinct().ToListAsync();
+        var directors = await db.Users.Where(u => u.Role == Roles.Director && u.TenantId == tenant.TenantId && u.IsActive).Select(u => u.Id).ToListAsync();
+        return classTeachers.Concat(scheduleTeachers).Concat(directors).ToHashSet();
     }
 
     private IQueryable<SlotDto> SlotsQuery(Guid ownerId, DateTime from, DateTime to) =>

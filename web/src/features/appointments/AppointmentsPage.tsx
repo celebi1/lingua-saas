@@ -286,20 +286,66 @@ function StaffAppointmentsView() {
   );
 }
 
+function formatOwnerLabel(o: AppointmentOwnerDto): string {
+  const roleText = ROLE_LABELS[o.role as Role] ?? o.role;
+  const trimmed = o.fullName.trim();
+  const hasRoleAlready =
+    trimmed.toLowerCase().includes(`(${roleText.toLowerCase()})`) ||
+    (o.role === 'Director' && trimmed.toLowerCase().includes('(müdür)'));
+  const base = hasRoleAlready ? trimmed : `${trimmed} (${roleText})`;
+  const count = o.availableSlotCount ?? 0;
+  return count > 0 ? `${base} — ${count} müsait slot` : `${base} — müsait slot yok`;
+}
+
+function groupSlotsByDate(slots: SlotDto[]): Array<{ dateKey: string; dateLabel: string; items: SlotDto[] }> {
+  const map = new Map<string, { dateKey: string; dateLabel: string; items: SlotDto[] }>();
+  for (const s of slots) {
+    const label = formatDate(s.startsAtUtc);
+    const key = new Date(s.startsAtUtc).toLocaleDateString('en-CA'); // YYYY-MM-DD in local TZ
+    const bucket = map.get(key);
+    if (bucket) bucket.items.push(s);
+    else map.set(key, { dateKey: key, dateLabel: label, items: [s] });
+  }
+  return Array.from(map.values()).sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+}
+
 function ParentAppointmentsView() {
   const [children, setChildren] = useState<ChildDto[]>([]);
   const [owners, setOwners] = useState<AppointmentOwnerDto[]>([]);
   const [childId, setChildId] = useState('');
   const [ownerId, setOwnerId] = useState('');
   const [slots, setSlots] = useState<SlotDto[]>([]);
+  const [selectedSlotId, setSelectedSlotId] = useState('');
   const [appointments, setAppointments] = useState<AppointmentDto[]>([]);
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(true);
+  const [slotsLoading, setSlotsLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  async function load() {
+  async function loadSlotsFor(targetOwnerId: string) {
+    if (!targetOwnerId) {
+      setSlots([]);
+      setSelectedSlotId('');
+      return;
+    }
+    setSlotsLoading(true);
+    setSelectedSlotId('');
+    try {
+      const r = await api.get<SlotDto[]>(`/appointments/owners/${targetOwnerId}/availability`);
+      setSlots(r.data.filter((s) => !s.isBooked));
+    } catch (err) {
+      setSlots([]);
+      setError(getErrorMessage(err));
+    } finally {
+      setSlotsLoading(false);
+    }
+  }
+
+  async function load(keepOwnerId?: string) {
     setLoading(true);
+    setError(null);
     try {
       const [cRes, oRes, aRes] = await Promise.all([
         api.get<ChildDto[]>('/users/my-children'),
@@ -307,50 +353,62 @@ function ParentAppointmentsView() {
         api.get<AppointmentDto[]>('/appointments'),
       ]);
       setChildren(cRes.data);
+      // Backend already sorts owners with open slots first; preserve that order.
       setOwners(oRes.data);
       setAppointments(aRes.data);
-      if (cRes.data.length > 0 && !childId) setChildId(cRes.data[0].id);
-      if (oRes.data.length > 0 && !ownerId) setOwnerId(oRes.data[0].id);
+      setChildId((prev) => (prev && cRes.data.some((c) => c.id === prev) ? prev : (cRes.data[0]?.id ?? '')));
+      const preferred = keepOwnerId ?? ownerId;
+      const nextOwner = preferred && oRes.data.some((o) => o.id === preferred)
+        ? preferred
+        : (oRes.data[0]?.id ?? '');
+      setOwnerId(nextOwner);
+      await loadSlotsFor(nextOwner);
     } catch (err) { setError(getErrorMessage(err)); }
     finally { setLoading(false); }
   }
 
   useEffect(() => { void load(); }, []);
 
-  useEffect(() => {
-    if (!ownerId) { setSlots([]); return; }
-    api.get<SlotDto[]>(`/appointments/owners/${ownerId}/availability`)
-      .then((r) => setSlots(r.data.filter((s) => !s.isBooked)))
-      .catch(() => setSlots([]));
-  }, [ownerId]);
+  function onOwnerChange(nextId: string) {
+    setOwnerId(nextId);
+    setNotice(null);
+    setError(null);
+    void loadSlotsFor(nextId);
+  }
 
   async function book(slotId: string) {
-    if (!childId) return;
+    if (!childId || !slotId) return;
     setSaving(true);
     setError(null);
+    setNotice(null);
     try {
       await api.post('/appointments', { slotId, studentId: childId, note: note.trim() || null });
       setNote('');
-      await load();
-      const r = await api.get<SlotDto[]>(`/appointments/owners/${ownerId}/availability`);
-      setSlots(r.data.filter((s) => !s.isBooked));
+      setSelectedSlotId('');
+      setNotice('Randevu talebiniz başarıyla gönderildi.');
+      await load(ownerId);
     } catch (err) { setError(getErrorMessage(err)); }
     finally { setSaving(false); }
   }
 
   async function cancel(id: string) {
+    setError(null);
     try {
       await api.post(`/appointments/${id}/cancel`);
-      await load();
+      await load(ownerId);
     } catch (err) { setError(getErrorMessage(err)); }
   }
 
   if (loading) return <Spinner />;
 
+  const grouped = groupSlotsByDate(slots);
+  const selectedSlot = slots.find((s) => s.id === selectedSlotId) ?? null;
+
   return (
     <div className="space-y-6">
       <PageHeader title="Randevular" subtitle="Öğretmen veya kurum müdüründen görüşme randevusu alın" />
       {error && <Alert>{error}</Alert>}
+      {notice && <Alert tone="emerald">{notice}</Alert>}
 
       <Card className="p-5">
         <h2 className="mb-3 text-base font-semibold">Yeni Randevu Al</h2>
@@ -363,9 +421,9 @@ function ParentAppointmentsView() {
           </div>
           <div>
             <label className={labelClass}>Görüşülecek Kişi</label>
-            <select className={inputClass} value={ownerId} onChange={(e) => setOwnerId(e.target.value)}>
+            <select className={inputClass} value={ownerId} onChange={(e) => onOwnerChange(e.target.value)}>
               {owners.map((o) => (
-                <option key={o.id} value={o.id}>{o.fullName} ({ROLE_LABELS[o.role as Role] ?? o.role})</option>
+                <option key={o.id} value={o.id}>{formatOwnerLabel(o)}</option>
               ))}
             </select>
           </div>
@@ -375,19 +433,62 @@ function ParentAppointmentsView() {
           </div>
         </div>
 
-        {slots.length === 0 ? (
-          <p className="text-sm text-slate-500">Seçili kişi için müsait slot bulunmuyor.</p>
+        {slotsLoading ? (
+          <div className="py-6"><Spinner /></div>
+        ) : grouped.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-5 text-center text-sm text-slate-500">
+            Seçili kişi için önümüzdeki 60 günde müsait slot bulunmuyor.
+          </p>
         ) : (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {slots.map((s) => (
-              <div key={s.id} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs">
-                <div>
-                  <p className="font-semibold text-slate-800">{formatDate(s.startsAtUtc)}</p>
-                  <p className="text-slate-500">{formatTime(s.startsAtUtc)} - {formatTime(s.endsAtUtc)}</p>
+          <div className="space-y-4">
+            {grouped.map((g) => (
+              <div key={g.dateKey} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
+                <p className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-slate-600">
+                  {g.dateLabel} · {g.items.length} açık slot
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {g.items.map((s) => {
+                    const active = s.id === selectedSlotId;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setSelectedSlotId(active ? '' : s.id)}
+                        className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                          active
+                            ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/60'
+                        }`}
+                      >
+                        {formatTime(s.startsAtUtc)}–{formatTime(s.endsAtUtc)}
+                      </button>
+                    );
+                  })}
                 </div>
-                <Button size="sm" disabled={saving || !childId} onClick={() => void book(s.id)}>Seç</Button>
               </div>
             ))}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-100 bg-indigo-50/60 px-4 py-3">
+              <div className="text-xs text-slate-700">
+                {selectedSlot ? (
+                  <span>
+                    Seçilen saat:{' '}
+                    <strong className="text-indigo-700">
+                      {formatDate(selectedSlot.startsAtUtc)} — {formatTime(selectedSlot.startsAtUtc)}-{formatTime(selectedSlot.endsAtUtc)}
+                    </strong>
+                  </span>
+                ) : (
+                  <span>Yukarıdan uygun bir saat dilimi seçin.</span>
+                )}
+              </div>
+              <Button
+                disabled={!selectedSlot || !childId || saving}
+                loading={saving}
+                onClick={() => selectedSlot && void book(selectedSlot.id)}
+              >
+                Randevu Talep Et
+              </Button>
+            </div>
           </div>
         )}
       </Card>

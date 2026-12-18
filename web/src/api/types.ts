@@ -619,7 +619,7 @@ export interface SlotDto {
   isBooked: boolean;
 }
 
-export interface AppointmentOwnerDto { id: string; fullName: string; role: string; }
+export interface AppointmentOwnerDto { id: string; fullName: string; role: string; availableSlotCount?: number; }
 
 export interface AppointmentDto {
   id: string;

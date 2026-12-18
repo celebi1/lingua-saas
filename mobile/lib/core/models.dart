@@ -1199,11 +1199,13 @@ class AppointmentOwnerModel {
   final String id;
   final String fullName;
   final String role;
+  final int availableSlotCount;
 
   const AppointmentOwnerModel({
     required this.id,
     required this.fullName,
     required this.role,
+    this.availableSlotCount = 0,
   });
 
   factory AppointmentOwnerModel.fromJson(Map<String, dynamic> j) =>
@@ -1211,6 +1213,7 @@ class AppointmentOwnerModel {
         id: j['id'].toString(),
         fullName: j['fullName']?.toString() ?? '',
         role: j['role']?.toString() ?? '',
+        availableSlotCount: (j['availableSlotCount'] as num?)?.toInt() ?? 0,
       );
 }
 
