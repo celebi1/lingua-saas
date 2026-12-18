@@ -1597,6 +1597,9 @@ namespace Lingua.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("MinStars")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("MinSuccessPercent")
                         .HasPrecision(5, 2)
                         .HasColumnType("numeric(5,2)");
@@ -1604,6 +1607,9 @@ namespace Lingua.Api.Data.Migrations
                     b.PrimitiveCollection<List<string>>("Modes")
                         .IsRequired()
                         .HasColumnType("text[]");
+
+                    b.Property<int?>("TargetScore")
+                        .HasColumnType("integer");
 
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid");
@@ -1614,6 +1620,9 @@ namespace Lingua.Api.Data.Migrations
 
                     b.Property<int>("UnitNo")
                         .HasColumnType("integer");
+
+                    b.Property<Guid?>("WordSetId")
+                        .HasColumnType("uuid");
 
                     b.HasKey("Id");
 
@@ -1645,6 +1654,9 @@ namespace Lingua.Api.Data.Migrations
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("DurationSeconds")
+                        .HasColumnType("integer");
+
                     b.Property<int>("ItemCount")
                         .HasColumnType("integer");
 
@@ -1657,6 +1669,9 @@ namespace Lingua.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int>("MaxCombo")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Mode")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -1666,6 +1681,9 @@ namespace Lingua.Api.Data.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<int>("Score")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Stars")
                         .HasColumnType("integer");
 
                     b.Property<DateTime>("StartedAtUtc")

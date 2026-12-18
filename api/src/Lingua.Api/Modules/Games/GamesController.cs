@@ -55,6 +55,13 @@ public class GamesController(GameContentService content, GameSessionService sess
     [HttpPost("games/sessions/{sessionId:guid}/complete"), Authorize(Roles = Roles.Student)]
     public async Task<IActionResult> Complete(Guid sessionId, CompleteSessionDto dto) => Ok(await sessions.CompleteAsync(sessionId, dto));
 
+    /// <summary>Completes a 2D/3D arcade game run (Runner3D, Meteor3D, BossBattle2D, BubbleRush2D).</summary>
+    [HttpPost("games/complete"), Authorize(Roles = Roles.Student)]
+    public async Task<IActionResult> CompleteArcade(CompleteArcadeGameDto dto) => Ok(await sessions.CompleteArcadeAsync(dto));
+
+    [HttpGet("games/arcade-bests"), Authorize(Roles = Roles.Student)]
+    public async Task<IActionResult> ArcadeBests() => Ok(await sessions.GetMyArcadeBestsAsync());
+
     // ----- Assignments -----
     [HttpGet("classes/{classId:guid}/game-assignments"), Authorize(Roles = $"{Staff},{Roles.Student}")]
     public async Task<IActionResult> Assignments(Guid classId) => Ok(await assignments.ListAsync(classId));

@@ -122,6 +122,121 @@ public class GameSessionService(AppDbContext db, ITenantContext tenant, ClassAcc
         return new(s.Id, s.Mode, s.ItemCount, s.CorrectCount, s.SuccessPercent, s.Score, s.Xp, s.Passed, required, results);
     }
 
+    private static readonly GameMode[] ArcadeModes = [GameMode.Runner3D, GameMode.Meteor3D, GameMode.BossBattle2D, GameMode.BubbleRush2D];
+
+    /// <summary>Completes a 2D/3D arcade game run: saves XP/score/stars, updates SRS priorities, streak and weekly leaderboard.</summary>
+    public async Task<ArcadeCompleteResultDto> CompleteArcadeAsync(CompleteArcadeGameDto dto)
+    {
+        var me = tenant.RequireUserId();
+        var classId = dto.ClassId;
+        var lang = dto.Language;
+        var level = dto.Level.Trim().ToUpperInvariant();
+        var unitNo = dto.UnitNo;
+        ClassGameAssignment? assignment = null;
+
+        if (dto.AssignmentId is { } aid)
+        {
+            assignment = await db.ClassGameAssignments.FirstOrDefaultAsync(x => x.Id == aid);
+            if (assignment is not null)
+            {
+                classId = assignment.ClassId;
+                lang = assignment.Language;
+                level = assignment.Level;
+                unitNo = assignment.UnitNo;
+            }
+        }
+        if (classId is { } cid) await access.RequireStudentInClassAsync(cid, me);
+
+        var correctIds = (dto.CorrectWordIds ?? []).Distinct().ToList();
+        var wrongIds = (dto.WrongWordIds ?? []).Distinct().Except(correctIds).ToList();
+        var allIds = correctIds.Concat(wrongIds).ToList();
+
+        // Filter to valid vocabulary IDs visible to this tenant so spoofed IDs never break FK/stats.
+        var validIds = allIds.Count == 0
+            ? []
+            : (await db.VocabularyItems.Where(v => allIds.Contains(v.Id)).Select(v => v.Id).ToListAsync()).ToHashSet();
+        correctIds = correctIds.Where(validIds.Contains).ToList();
+        wrongIds = wrongIds.Where(validIds.Contains).ToList();
+
+        var now = Utc.Now;
+        var total = correctIds.Count + wrongIds.Count;
+        var pct = total == 0 ? (dto.Stars >= 3 ? 100m : dto.Stars * 33.3m) : Math.Round(correctIds.Count * 100m / total, 1);
+        var stars = Math.Clamp(dto.Stars, 0, 3);
+        var xp = Math.Clamp((int)Math.Round(dto.Score / 15.0) + stars * 15, 10, 500);
+
+        bool? passed = null;
+        if (assignment is not null)
+        {
+            passed = pct >= assignment.MinSuccessPercent
+                     && (assignment.MinStars is null || stars >= assignment.MinStars)
+                     && (assignment.TargetScore is null || dto.Score >= assignment.TargetScore);
+        }
+
+        var session = new GameSession
+        {
+            StudentId = me, ClassId = classId, AssignmentId = assignment?.Id, Mode = dto.GameType,
+            Language = lang, Level = level, UnitNo = unitNo,
+            StartedAtUtc = now.AddSeconds(-dto.DurationSeconds), CompletedAtUtc = now,
+            ItemCount = total, CorrectCount = correctIds.Count, SuccessPercent = pct,
+            Score = dto.Score, Xp = xp, MaxCombo = dto.MaxCombo, Stars = stars, DurationSeconds = dto.DurationSeconds,
+            Passed = passed
+        };
+
+        var order = 0;
+        foreach (var id in correctIds)
+            session.Items.Add(new GameSessionItem { OrderNo = ++order, ItemKind = GameItemKind.Vocabulary, ItemId = id, IsCorrect = true });
+        foreach (var id in wrongIds)
+            session.Items.Add(new GameSessionItem { OrderNo = ++order, ItemKind = GameItemKind.Vocabulary, ItemId = id, IsCorrect = false });
+
+        db.GameSessions.Add(session);
+
+        // Update SRS priorities (wrong words return early in 10 minutes).
+        if (validIds.Count > 0)
+        {
+            var states = await db.SrsStates.Where(x => x.StudentId == me && validIds.Contains(x.VocabularyItemId))
+                .ToDictionaryAsync(x => x.VocabularyItemId);
+            void Touch(Guid vid, int quality)
+            {
+                if (!states.TryGetValue(vid, out var st))
+                {
+                    st = new SrsState { StudentId = me, VocabularyItemId = vid };
+                    db.SrsStates.Add(st);
+                    states[vid] = st;
+                }
+                SrsScheduler.Apply(st, quality, now);
+            }
+            foreach (var id in correctIds) Touch(id, 4);
+            foreach (var id in wrongIds) Touch(id, 1);
+        }
+
+        await db.SaveChangesAsync();
+        await streaks.RecordActivityAsync(me);
+
+        var prev = await db.GameSessions
+            .Where(x => x.StudentId == me && x.Mode == dto.GameType && x.CompletedAtUtc != null)
+            .GroupBy(_ => 1)
+            .Select(g => new { BestScore = g.Max(x => x.Score), BestStars = g.Max(x => x.Stars) })
+            .FirstOrDefaultAsync();
+
+        return new(session.Id, dto.GameType, dto.Score, xp, stars, dto.MaxCombo,
+            Math.Max(dto.Score, prev?.BestScore ?? 0), Math.Max(stars, prev?.BestStars ?? 0), passed);
+    }
+
+    public async Task<List<ArcadeBestDto>> GetMyArcadeBestsAsync()
+    {
+        var me = tenant.RequireUserId();
+        var rows = await db.GameSessions
+            .Where(x => x.StudentId == me && ArcadeModes.Contains(x.Mode) && x.CompletedAtUtc != null)
+            .GroupBy(x => x.Mode)
+            .Select(g => new { Mode = g.Key, BestScore = g.Max(x => x.Score), BestStars = g.Max(x => x.Stars), Count = g.Count() })
+            .ToListAsync();
+        return ArcadeModes.Select(m =>
+        {
+            var r = rows.FirstOrDefault(x => x.Mode == m);
+            return new ArcadeBestDto(m, r?.BestScore ?? 0, r?.BestStars ?? 0, r?.Count ?? 0);
+        }).ToList();
+    }
+
     // ---------------- question builders ----------------
 
     private async Task<List<GameQuestionDto>> BuildVocabularyAsync(GameSession s, int count)

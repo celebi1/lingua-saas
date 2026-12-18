@@ -14,6 +14,7 @@ import { AttendancePage } from './features/attendance/AttendancePage';
 import { CurriculumPage } from './features/curriculum/CurriculumPage';
 import { ExamsPage } from './features/exams/ExamsPage';
 import { GamesPage } from './features/games/GamesPage';
+import { EmbedGamePage } from './games/EmbedGamePage';
 import { LiveArenaPage } from './features/games/LiveArenaPage';
 import { WordPoolPage } from './features/games/WordPoolPage';
 import { ChatPage } from './features/chat/ChatPage';
@@ -60,6 +61,7 @@ export default function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/sts/:slug" element={<PublicStsPage />} />
         <Route path="/verify/:code" element={<VerifyCertificatePage />} />
+        <Route path="/embed/game/:gameType" element={<EmbedGamePage />} />
         <Route path="/" element={<RootRedirect />} />
 
         <Route element={<ProtectedRoute />}>

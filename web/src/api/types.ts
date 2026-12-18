@@ -4,7 +4,8 @@ export type Role = 'SuperAdmin' | 'Director' | 'Teacher' | 'Student' | 'Parent';
 export type TargetLang = 'EN' | 'DE' | 'FR' | 'RU' | 'AR' | 'ES';
 export type AttendanceStatus = 'Present' | 'Absent' | 'Late' | 'Excused';
 export type QuestionMode = 'Text' | 'Photo';
-export type GameMode = 'Flashcards' | 'MatchBlitz' | 'SentenceBuilder' | 'Cloze' | 'Listening';
+export type GameMode = 'Flashcards' | 'MatchBlitz' | 'SentenceBuilder' | 'Cloze' | 'Listening' | 'Runner3D' | 'Meteor3D' | 'BossBattle2D' | 'BubbleRush2D';
+export type ArcadeGameType = 'Runner3D' | 'Meteor3D' | 'BossBattle2D' | 'BubbleRush2D';
 export type GrammarKind = 'Cloze' | 'SentenceBuilder';
 export type GameItemKind = 'Vocabulary' | 'Grammar';
 export type AppointmentStatus = 'Requested' | 'Approved' | 'Rejected' | 'Cancelled';
@@ -24,6 +25,17 @@ export const GAME_MODES: { value: GameMode; label: string; desc: string }[] = [
   { value: 'SentenceBuilder', label: 'Cümle Kurma', desc: 'Bloklara dokunarak cümle oluştur' },
   { value: 'Cloze', label: 'Boşluk Doldurma', desc: 'Cümledeki eksik kelimeyi seç' },
   { value: 'Listening', label: 'Dinleme', desc: 'Dinle ve doğru kelimeyi işaretle' },
+  { value: 'Runner3D', label: '3D Kelime Koşucusu', desc: '3 şeritli neon pistte doğru kapıdan geç' },
+  { value: 'Meteor3D', label: '3D Meteor Savunması', desc: 'Yaklaşan asteroidleri lazerle yok et' },
+  { value: 'BossBattle2D', label: 'Ünite Boss Savaşı', desc: 'Doğru cevaplarla ünite canavarını yen' },
+  { value: 'BubbleRush2D', label: 'Balon Patlatma', desc: 'Eşleşen kelime baloncuklarını patlat' },
+];
+
+export const ARCADE_GAMES: { value: ArcadeGameType; label: string; badge: '3D' | '2D'; desc: string; gradient: string }[] = [
+  { value: 'Runner3D', label: '3D Kelime Koşucusu', badge: '3D', desc: '3 şeritli neon pistte hızlanarak doğru anlam kapısından geç!', gradient: 'from-fuchsia-600 via-purple-600 to-indigo-700' },
+  { value: 'Meteor3D', label: '3D Meteor Savunması', badge: '3D', desc: 'Uzaydan yaklaşan asteroidleri doğru anlamı seçip lazerle vur!', gradient: 'from-sky-600 via-blue-700 to-slate-900' },
+  { value: 'BossBattle2D', label: 'Ünite Boss Savaşı', badge: '2D', desc: 'Hızlı cevap kombolarıyla 100 HP ünite canavarını alt et!', gradient: 'from-rose-600 via-orange-600 to-amber-600' },
+  { value: 'BubbleRush2D', label: 'Balon Patlatma', badge: '2D', desc: 'Seken renkli baloncuklarda eşleşen kelime çiftlerini patlat!', gradient: 'from-emerald-500 via-teal-600 to-cyan-700' },
 ];
 
 export const ROLE_LABELS: Record<Role, string> = {
@@ -433,7 +445,7 @@ export interface SessionResultDto {
   items: ItemResultDto[];
 }
 
-export interface ModeProgressDto { mode: GameMode; bestPercent: number; passed: boolean; attempts: number; }
+export interface ModeProgressDto { mode: GameMode; bestPercent: number; passed: boolean; attempts: number; bestScore?: number; bestStars?: number; }
 export interface StudentProgressDto { studentId: string; fullName: string; modes: ModeProgressDto[]; completed: boolean; }
 export interface GameAssignmentDto {
   id: string;
@@ -446,6 +458,28 @@ export interface GameAssignmentDto {
   minSuccessPercent: number;
   dueAtUtc: string;
   myProgress: StudentProgressDto | null;
+  minStars?: number | null;
+  targetScore?: number | null;
+  wordSetId?: string | null;
+}
+
+export interface ArcadeBestDto {
+  gameType: ArcadeGameType;
+  bestScore: number;
+  bestStars: number;
+  playCount: number;
+}
+
+export interface ArcadeCompleteResultDto {
+  sessionId: string;
+  gameType: ArcadeGameType;
+  score: number;
+  xp: number;
+  stars: number;
+  maxCombo: number;
+  bestScore: number;
+  bestStars: number;
+  passed: boolean | null;
 }
 export interface AssignmentProgressDto {
   assignmentId: string;

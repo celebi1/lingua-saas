@@ -43,15 +43,38 @@ public record ItemResultDto(int OrderNo, Guid ItemId, bool IsCorrect, string? Yo
 public record SessionResultDto(Guid SessionId, GameMode Mode, int ItemCount, int CorrectCount, decimal SuccessPercent,
     int Score, int Xp, bool? Passed, decimal? RequiredPercent, List<ItemResultDto> Items);
 
+// ---------- Arcade (2D/3D) ----------
+public record CompleteArcadeGameDto(
+    GameMode GameType,
+    TargetLang Language,
+    [Required, MaxLength(10)] string Level,
+    [Range(0, 1000)] int UnitNo,
+    Guid? ClassId,
+    Guid? AssignmentId,
+    [Range(0, 10_000_000)] int Score,
+    [Range(0, 10_000)] int MaxCombo,
+    [Range(0, 3)] int Stars,
+    List<Guid>? CorrectWordIds,
+    List<Guid>? WrongWordIds,
+    [Range(0, 36000)] int DurationSeconds);
+
+public record ArcadeCompleteResultDto(
+    Guid SessionId, GameMode GameType, int Score, int Xp, int Stars, int MaxCombo,
+    int BestScore, int BestStars, bool? Passed);
+
+public record ArcadeBestDto(GameMode GameType, int BestScore, int BestStars, int PlayCount);
+
 // ---------- Assignments ----------
 public record CreateGameAssignmentDto(
     [Required, MaxLength(200)] string Title, TargetLang Language, [Required, MaxLength(10)] string Level, [Range(1, 1000)] int UnitNo,
-    [Required, MinLength(1)] List<GameMode> Modes, [Range(1, 100)] decimal MinSuccessPercent, DateTimeOffset DueAt);
+    [Required, MinLength(1)] List<GameMode> Modes, [Range(1, 100)] decimal MinSuccessPercent, DateTimeOffset DueAt,
+    [Range(1, 3)] int? MinStars = null, [Range(0, 1_000_000)] int? TargetScore = null, Guid? WordSetId = null);
 
-public record ModeProgressDto(GameMode Mode, decimal BestPercent, bool Passed, int Attempts);
+public record ModeProgressDto(GameMode Mode, decimal BestPercent, bool Passed, int Attempts, int BestScore = 0, int BestStars = 0);
 public record StudentProgressDto(Guid StudentId, string FullName, List<ModeProgressDto> Modes, bool Completed);
 public record GameAssignmentDto(Guid Id, Guid ClassId, string Title, TargetLang Language, string Level, int UnitNo,
-    List<string> Modes, decimal MinSuccessPercent, DateTime DueAtUtc, StudentProgressDto? MyProgress);
+    List<string> Modes, decimal MinSuccessPercent, DateTime DueAtUtc, StudentProgressDto? MyProgress,
+    int? MinStars = null, int? TargetScore = null, Guid? WordSetId = null);
 public record AssignmentProgressDto(Guid AssignmentId, int CompletedStudents, int TotalStudents, List<StudentProgressDto> Students);
 
 // ---------- Reports ----------

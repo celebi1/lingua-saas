@@ -3,7 +3,7 @@ using Lingua.Api.Modules.Academic;
 
 namespace Lingua.Api.Modules.Games;
 
-public enum GameMode { Flashcards, MatchBlitz, SentenceBuilder, Cloze, Listening }
+public enum GameMode { Flashcards, MatchBlitz, SentenceBuilder, Cloze, Listening, Runner3D, Meteor3D, BossBattle2D, BubbleRush2D }
 public enum GrammarKind { Cloze, SentenceBuilder }
 public enum GameItemKind { Vocabulary, Grammar }
 
@@ -80,6 +80,9 @@ public class ClassGameAssignment : TenantEntity
     /// <summary>GameMode names.</summary>
     public List<string> Modes { get; set; } = [];
     public decimal MinSuccessPercent { get; set; } = 80;
+    public int? MinStars { get; set; }
+    public int? TargetScore { get; set; }
+    public Guid? WordSetId { get; set; }
     public DateTime DueAtUtc { get; set; }
     public Guid CreatedBy { get; set; }
 }
@@ -100,6 +103,9 @@ public class GameSession : TenantEntity
     public decimal SuccessPercent { get; set; }
     public int Score { get; set; }
     public int Xp { get; set; }
+    public int MaxCombo { get; set; }
+    public int Stars { get; set; }
+    public int DurationSeconds { get; set; }
     /// <summary>Only set for assignment sessions.</summary>
     public bool? Passed { get; set; }
     public List<GameSessionItem> Items { get; set; } = [];

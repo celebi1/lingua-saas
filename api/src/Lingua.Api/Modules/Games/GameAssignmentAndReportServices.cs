@@ -17,6 +17,7 @@ public class GameAssignmentService(AppDbContext db, ITenantContext tenant, Class
         {
             ClassId = classId, Title = dto.Title, Language = dto.Language, Level = dto.Level.Trim().ToUpperInvariant(), UnitNo = dto.UnitNo,
             Modes = dto.Modes.Distinct().Select(m => m.ToString()).ToList(), MinSuccessPercent = dto.MinSuccessPercent,
+            MinStars = dto.MinStars, TargetScore = dto.TargetScore, WordSetId = dto.WordSetId,
             DueAtUtc = Utc.From(dto.DueAt), CreatedBy = tenant.RequireUserId()
         };
         db.ClassGameAssignments.Add(e);
@@ -60,7 +61,7 @@ public class GameAssignmentService(AppDbContext db, ITenantContext tenant, Class
         var sIds = students.Select(s => s.Id).ToList();
         var sessions = await db.GameSessions
             .Where(s => s.AssignmentId != null && aIds.Contains(s.AssignmentId.Value) && sIds.Contains(s.StudentId) && s.CompletedAtUtc != null)
-            .Select(s => new { AssignmentId = s.AssignmentId!.Value, s.StudentId, s.Mode, s.SuccessPercent }).ToListAsync();
+            .Select(s => new { AssignmentId = s.AssignmentId!.Value, s.StudentId, s.Mode, s.SuccessPercent, s.Score, s.Stars }).ToListAsync();
 
         var result = new Dictionary<(Guid, Guid), StudentProgressDto>();
         foreach (var a in assignments)
@@ -71,7 +72,12 @@ public class GameAssignmentService(AppDbContext db, ITenantContext tenant, Class
                     var mode = Enum.Parse<GameMode>(m);
                     var mine = sessions.Where(x => x.AssignmentId == a.Id && x.StudentId == id && x.Mode == mode).ToList();
                     var best = mine.Count == 0 ? 0 : mine.Max(x => x.SuccessPercent);
-                    return new ModeProgressDto(mode, best, mine.Count > 0 && best >= a.MinSuccessPercent, mine.Count);
+                    var bestScore = mine.Count == 0 ? 0 : mine.Max(x => x.Score);
+                    var bestStars = mine.Count == 0 ? 0 : mine.Max(x => x.Stars);
+                    var ok = mine.Count > 0 && best >= a.MinSuccessPercent
+                             && (a.MinStars is null || bestStars >= a.MinStars)
+                             && (a.TargetScore is null || bestScore >= a.TargetScore);
+                    return new ModeProgressDto(mode, best, ok, mine.Count, bestScore, bestStars);
                 }).ToList();
                 result[(a.Id, id)] = new(id, name, modes, modes.All(m => m.Passed));
             }
@@ -79,7 +85,7 @@ public class GameAssignmentService(AppDbContext db, ITenantContext tenant, Class
     }
 
     private static GameAssignmentDto ToDto(ClassGameAssignment a, StudentProgressDto? mine) =>
-        new(a.Id, a.ClassId, a.Title, a.Language, a.Level, a.UnitNo, a.Modes, a.MinSuccessPercent, a.DueAtUtc, mine);
+        new(a.Id, a.ClassId, a.Title, a.Language, a.Level, a.UnitNo, a.Modes, a.MinSuccessPercent, a.DueAtUtc, mine, a.MinStars, a.TargetScore, a.WordSetId);
 }
 
 public class GameReportService(AppDbContext db, ITenantContext tenant, ClassAccess access)
