@@ -1,0 +1,56 @@
+using Lingua.Api.Common;
+using Lingua.Api.Modules.Academic;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Lingua.Api.Modules.Games;
+
+[ApiController, Authorize, Route("api/v1")]
+public class GamesController(GameContentService content, GameSessionService sessions,
+    GameAssignmentService assignments, GameReportService reports) : ControllerBase
+{
+    private const string Editors = $"{Roles.SuperAdmin},{Roles.Director},{Roles.Teacher}";
+    private const string Staff = $"{Roles.Director},{Roles.Teacher}";
+
+    // ----- Content pool -----
+    [HttpGet("games/vocabulary"), Authorize(Roles = $"{Editors},{Roles.Student}")]
+    public async Task<IActionResult> Vocabulary([FromQuery] TargetLang? language, [FromQuery] string? level, [FromQuery] int? unitNo, [FromQuery] Guid? classId)
+        => Ok(await content.ListVocabularyAsync(language, level, unitNo, classId));
+
+    [HttpPost("games/vocabulary"), Authorize(Roles = Editors)]
+    public async Task<IActionResult> CreateVocabulary(CreateVocabularyDto dto) => Ok(await content.CreateVocabularyAsync(dto));
+
+    [HttpGet("games/grammar"), Authorize(Roles = Editors)]
+    public async Task<IActionResult> Grammar([FromQuery] TargetLang? language, [FromQuery] string? level, [FromQuery] int? unitNo, [FromQuery] GrammarKind? kind, [FromQuery] Guid? classId)
+        => Ok(await content.ListGrammarAsync(language, level, unitNo, kind, classId));
+
+    [HttpPost("games/grammar"), Authorize(Roles = Editors)]
+    public async Task<IActionResult> CreateGrammar(CreateGrammarDto dto) => Ok(await content.CreateGrammarAsync(dto));
+
+    // ----- Common session API (5 modes) -----
+    /// <summary>Starts a session and returns the questions for the chosen mode.</summary>
+    [HttpPost("games/sessions"), Authorize(Roles = Roles.Student)]
+    public async Task<IActionResult> Start(StartSessionDto dto) => Ok(await sessions.StartAsync(dto));
+
+    /// <summary>Submits answers; server grades, stores score/XP and updates SRS.</summary>
+    [HttpPost("games/sessions/{sessionId:guid}/complete"), Authorize(Roles = Roles.Student)]
+    public async Task<IActionResult> Complete(Guid sessionId, CompleteSessionDto dto) => Ok(await sessions.CompleteAsync(sessionId, dto));
+
+    // ----- Assignments -----
+    [HttpGet("classes/{classId:guid}/game-assignments"), Authorize(Roles = $"{Staff},{Roles.Student}")]
+    public async Task<IActionResult> Assignments(Guid classId) => Ok(await assignments.ListAsync(classId));
+
+    [HttpPost("classes/{classId:guid}/game-assignments"), Authorize(Roles = Staff)]
+    public async Task<IActionResult> CreateAssignment(Guid classId, CreateGameAssignmentDto dto) => Ok(await assignments.CreateAsync(classId, dto));
+
+    [HttpGet("game-assignments/{assignmentId:guid}/progress"), Authorize(Roles = Staff)]
+    public async Task<IActionResult> Progress(Guid assignmentId) => Ok(await assignments.GetProgressAsync(assignmentId));
+
+    // ----- Reports -----
+    [HttpGet("classes/{classId:guid}/games/struggling-words"), Authorize(Roles = Staff)]
+    public async Task<IActionResult> Struggling(Guid classId, [FromQuery] int days = 30, [FromQuery] int top = 20)
+        => Ok(await reports.StrugglingWordsAsync(classId, days, top));
+
+    [HttpGet("classes/{classId:guid}/games/leaderboard"), Authorize(Roles = $"{Staff},{Roles.Student}")]
+    public async Task<IActionResult> Leaderboard(Guid classId, [FromQuery] int weeksAgo = 0) => Ok(await reports.LeaderboardAsync(classId, weeksAgo));
+}

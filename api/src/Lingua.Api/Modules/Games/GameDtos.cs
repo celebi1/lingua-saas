@@ -1,0 +1,56 @@
+using System.ComponentModel.DataAnnotations;
+using Lingua.Api.Modules.Academic;
+
+namespace Lingua.Api.Modules.Games;
+
+// ---------- Content pool ----------
+public record CreateVocabularyDto(
+    TargetLang Language, [Required, MaxLength(10)] string Level, [Range(1, 1000)] int UnitNo,
+    [Required, MaxLength(200)] string Word, [Required, MaxLength(300)] string MeaningTr,
+    [Required, MaxLength(500)] string ExampleSentence, [MaxLength(50)] string? GrammarTag,
+    string? AudioUrl, bool IsGlobal, Guid? ClassId);
+
+public record VocabularyDto(Guid Id, Guid? TenantId, Guid? ClassId, TargetLang Language, string Level, int UnitNo, string Word,
+    string MeaningTr, string ExampleSentence, string? GrammarTag, bool IsRtl, string? AudioUrl);
+
+public record GrammarPayloadDto(List<string> Tokens, int? BlankIndex, List<string>? Options, string? CorrectAnswer, string? Explanation, string? TranslationTr);
+public record CreateGrammarDto(TargetLang Language, [Required, MaxLength(10)] string Level, [Range(1, 1000)] int UnitNo,
+    GrammarKind Kind, [Required] GrammarPayloadDto Payload, bool IsGlobal, Guid? ClassId);
+public record GrammarDto(Guid Id, Guid? TenantId, Guid? ClassId, TargetLang Language, string Level, int UnitNo, GrammarKind Kind, GrammarPayload Payload, bool IsRtl);
+
+// ---------- Sessions ----------
+public record StartSessionDto(
+    GameMode Mode, TargetLang Language, [Required, MaxLength(10)] string Level, [Range(1, 1000)] int UnitNo,
+    Guid? ClassId, Guid? AssignmentId, [Range(3, 30)] int Count = 10);
+
+/// <summary>One question. Which fields are filled depends on the mode; the correct answer is never included (except TtsText for Listening).</summary>
+public record GameQuestionDto(
+    int OrderNo, Guid ItemId, GameItemKind Kind, bool IsRtl,
+    string? Prompt, string? Back, string? Hint, string? GrammarTag, string? AudioUrl, string? TtsText,
+    List<string>? Tokens, int? BlankIndex, List<string>? Options, string? TranslationTr);
+
+public record GameSessionDto(Guid SessionId, GameMode Mode, TargetLang Language, string Level, int UnitNo, Guid? ClassId, Guid? AssignmentId,
+    List<GameQuestionDto> Questions);
+
+public record AnswerDto([Required] Guid ItemId, string? Answer, [Range(0, 5)] int? Rating, [Range(0, 3600000)] int? TimeMs);
+public record CompleteSessionDto([Required] List<AnswerDto> Answers);
+
+public record ItemResultDto(int OrderNo, Guid ItemId, bool IsCorrect, string? YourAnswer, string CorrectAnswer, string? Explanation);
+public record SessionResultDto(Guid SessionId, GameMode Mode, int ItemCount, int CorrectCount, decimal SuccessPercent,
+    int Score, int Xp, bool? Passed, decimal? RequiredPercent, List<ItemResultDto> Items);
+
+// ---------- Assignments ----------
+public record CreateGameAssignmentDto(
+    [Required, MaxLength(200)] string Title, TargetLang Language, [Required, MaxLength(10)] string Level, [Range(1, 1000)] int UnitNo,
+    [Required, MinLength(1)] List<GameMode> Modes, [Range(1, 100)] decimal MinSuccessPercent, DateTimeOffset DueAt);
+
+public record ModeProgressDto(GameMode Mode, decimal BestPercent, bool Passed, int Attempts);
+public record StudentProgressDto(Guid StudentId, string FullName, List<ModeProgressDto> Modes, bool Completed);
+public record GameAssignmentDto(Guid Id, Guid ClassId, string Title, TargetLang Language, string Level, int UnitNo,
+    List<string> Modes, decimal MinSuccessPercent, DateTime DueAtUtc, StudentProgressDto? MyProgress);
+public record AssignmentProgressDto(Guid AssignmentId, int CompletedStudents, int TotalStudents, List<StudentProgressDto> Students);
+
+// ---------- Reports ----------
+public record StrugglingWordDto(Guid ItemId, string Word, string MeaningTr, int Attempts, int WrongCount, decimal WrongPercent, int StudentsAffected);
+public record LeaderboardEntryDto(int Rank, Guid StudentId, string FullName, int Xp, int Sessions, bool IsMe);
+public record LeaderboardDto(Guid ClassId, DateTime WeekStartUtc, DateTime WeekEndUtc, List<LeaderboardEntryDto> Entries);

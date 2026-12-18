@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: lingua_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lingua_saas_db
+      POSTGRES_USER: lingua
+      POSTGRES_PASSWORD: lingua_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - lingua_pgdata:/var/lib/postgresql/data
+
+volumes:
+  lingua_pgdata:
