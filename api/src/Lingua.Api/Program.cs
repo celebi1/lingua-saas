@@ -170,8 +170,16 @@ if (autoMigrate || seedDemo)
         await GameSeed.SeedAsync(db);
         // Backfill default 6 languages (EN, DE, FR, ES, RU, AR) + A1-C2 levels for all existing tenants.
         var allTenants = await db.Tenants.Select(t => t.Id).ToListAsync();
-        foreach (var tid in allTenants)
-            await DefaultLanguageSeeder.EnsureForTenantAsync(db, tid);
+        db.BypassTenantGuard = true;
+        try
+        {
+            foreach (var tid in allTenants)
+                await DefaultLanguageSeeder.EnsureForTenantAsync(db, tid);
+        }
+        finally
+        {
+            db.BypassTenantGuard = false;
+        }
     }
     if (seedDemo)
     {

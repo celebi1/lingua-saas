@@ -493,13 +493,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
         [nameof(AttendanceRecord), nameof(ExamAttempt), nameof(Installment), nameof(PaymentTransaction), nameof(User), nameof(ClassChatSettings), nameof(ClassStudent)];
     private static readonly HashSet<string> SensitiveProps = ["PasswordHash", "TokenHash"];
 
+    /// <summary>Internal-only flag for startup/system seeders running without an HTTP user context. Never set on normal HTTP requests.</summary>
+    public bool BypassTenantGuard { get; set; }
+
     public override Task<int> SaveChangesAsync(CancellationToken ct = default)
     {
         foreach (var entry in ChangeTracker.Entries<ITenantEntity>().Where(e => e.State == EntityState.Added))
         {
             if (entry.Entity.TenantId == Guid.Empty)
                 entry.Entity.TenantId = tenant.RequireTenantId();
-            else if (!tenant.IsSuperAdmin && entry.Entity.TenantId != tenant.TenantId)
+            else if (!BypassTenantGuard && !tenant.IsSuperAdmin && entry.Entity.TenantId != tenant.TenantId)
                 throw AppException.Forbidden("Başka bir kuruma kayıt yazılamaz.");
         }
 
